@@ -32,14 +32,14 @@ async def get_datos(request: Request, adm: dict = Depends(requiere_panel)):
         tipos = [dict(r) for r in await db.fetch("SELECT * FROM tipos_solicitud")]
 
         if adm['rol'] == 0:
-            usuarios = [dict(r) for r in await db.fetch("SELECT dni, nombre, rol, sucursal, bloqueado_hasta, activo, hora_entrada, hora_salida, dias_vacaciones, calle, altura, depto, cp, mail, telefono, mapa, fecha_baja, dias_laborables FROM usuarios")]
+            usuarios = [dict(r) for r in await db.fetch("SELECT dni, nombre, rol, sucursal, bloqueado_hasta, activo, hora_entrada, hora_salida, dias_vacaciones, calle, altura, depto, cp, mail, telefono, mapa, fecha_baja, dias_laborables, (mfa_secret IS NOT NULL) AS mfa FROM usuarios")]
             sol = [dict(r) for r in await db.fetch("SELECT s.*, u.nombre, u.sucursal FROM solicitudes s JOIN usuarios u ON s.dni=u.dni ORDER BY s.id DESC")]
             fr = [dict(r) for r in await db.fetch("SELECT m.*, u.nombre, u.sucursal FROM mediofrancos m JOIN usuarios u ON m.dni=u.dni ORDER BY m.fecha DESC")]
             conv = [dict(r) for r in await db.fetch("SELECT fc.dni, fc.fecha, u.nombre, u.sucursal FROM feriados_convocados fc JOIN usuarios u ON fc.dni=u.dni")]
             fichajes = [dict(r) for r in await db.fetch("SELECT f.*, u.nombre, u.hora_entrada, u.hora_salida FROM fichajes f JOIN usuarios u ON f.dni=u.dni ORDER BY f.fecha_hora DESC LIMIT 1500")]
         else:
             suc = adm['sucursal']
-            usuarios = [dict(r) for r in await db.fetch("SELECT dni, nombre, rol, sucursal, bloqueado_hasta, activo, hora_entrada, hora_salida, dias_vacaciones, calle, altura, depto, cp, mail, telefono, mapa, fecha_baja, dias_laborables FROM usuarios WHERE sucursal=$1", suc)]
+            usuarios = [dict(r) for r in await db.fetch("SELECT dni, nombre, rol, sucursal, bloqueado_hasta, activo, hora_entrada, hora_salida, dias_vacaciones, calle, altura, depto, cp, mail, telefono, mapa, fecha_baja, dias_laborables, (mfa_secret IS NOT NULL) AS mfa FROM usuarios WHERE sucursal=$1", suc)]
             sol = [dict(r) for r in await db.fetch("SELECT s.*, u.nombre, u.sucursal FROM solicitudes s JOIN usuarios u ON s.dni=u.dni WHERE u.sucursal=$1 ORDER BY s.id DESC", suc)]
             fr = [dict(r) for r in await db.fetch("SELECT m.*, u.nombre, u.sucursal FROM mediofrancos m JOIN usuarios u ON m.dni=u.dni WHERE u.sucursal=$1 ORDER BY m.fecha DESC", suc)]
             conv = [dict(r) for r in await db.fetch("SELECT fc.dni, fc.fecha, u.nombre, u.sucursal FROM feriados_convocados fc JOIN usuarios u ON fc.dni=u.dni WHERE u.sucursal=$1", suc)]
@@ -274,6 +274,15 @@ async def admin_actions(request: Request, action: str, adm: dict = Depends(requi
             # Cierra todas las sesiones abiertas del usuario reseteado.
             await sessions.revoke_all_sessions_for_user(DB.pool, dni_target)
             return {"msg": f"Clave reseteada. Nueva credencial (mostrar una sola vez): {temp_pw}"}
+
+        elif action == "quitar_mfa":
+            # 2.18.0: quien perdio el celular y los codigos de recuperacion. Solo el administrador.
+            if adm['rol'] != 0: return JSONResponse(status_code=403, content={"msg": "Acceso denegado."})
+            dni_target = form.get('d1').strip()
+            await db.execute("UPDATE usuarios SET mfa_secret=NULL, mfa_last_step=NULL, mfa_recovery=NULL WHERE dni=$1", dni_target)
+            await sessions.revoke_all_sessions_for_user(DB.pool, dni_target)
+            logger.info("MFA quitado por el administrador %s al DNI %s", adm['dni'], dni_target)
+            return {"msg": "Verificación en dos pasos desactivada. La persona entra solo con su clave y puede volver a activarla."}
 
         elif action == "desbloquear_user":
             if adm['rol'] != 0: return JSONResponse(status_code=403, content={"msg": "Acceso denegado."})

@@ -2,6 +2,29 @@
 
 Cambios de JZPass, del más nuevo al más viejo. Cada entrada corresponde a un push a `main`.
 
+## 2.18.0 — 2026-12-21
+
+Tag `v2.18.0`. Usa jztech-core 0.3.0.
+
+### Nuevo
+- **Verificación en dos pasos, opcional y apagada para todos.** Cada persona la activa desde su **Legajo >
+  Verificación en dos pasos**: escanea un QR (o toca *Abrir en la app* si está en el mismo celular) con Google
+  Authenticator, Microsoft Authenticator o Authy, escribe el código y su clave. Desde ahí, para entrar se pide la
+  clave y el código de 6 números. Al activarla recibe **8 códigos de recuperación** de un solo uso por si pierde el
+  celular, y se cierran sus otras sesiones abiertas. Se desactiva desde el mismo lugar con clave + código.
+- **Panel:** la ficha muestra la marca *2 pasos* en quien la tiene activa, y el administrador puede **quitarla**
+  (para quien perdió el celular y los códigos). Encargados no.
+- **Captcha automático tras fallos.** Desde el 2º intento fallido de una cuenta, el login pide una verificación del
+  dispositivo **antes de mirar la clave**. La resuelve el navegador solo (menos de 1 segundo; la persona no hace
+  nada) y no usa servicios de terceros. A un bot que prueba claves cada intento le cuesta trabajo de CPU.
+- Los códigos MFA incorrectos cuentan como intentos fallidos: el bloqueo de 15 minutos sigue igual
+  (`intentos_login` en la configuración).
+- Privacidad: describe los datos nuevos (secreto MFA y resumen de los códigos de recuperación de quien lo active).
+
+### Para actualizar
+- Nada que hacer: las columnas nuevas (`mfa_secret`, `mfa_last_step`, `mfa_recovery`) se crean solas al arrancar
+  y quedan vacías, así que todo el mundo sigue entrando como antes.
+
 ## 2.17.1 — 2026-11-26
 
 Tag `v2.17.1`.

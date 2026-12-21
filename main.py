@@ -55,7 +55,7 @@ app.add_middleware(
 
 @app.middleware("http")
 async def security_middleware(request: Request, call_next):
-    if request.method in ("POST", "PUT", "DELETE", "PATCH") and request.url.path not in ["/api/login", "/api/setup/admin"]:
+    if request.method in ("POST", "PUT", "DELETE", "PATCH") and request.url.path not in ["/api/login", "/api/login/mfa", "/api/setup/admin"]:
         token = request.headers.get("X-CSRF-Token")
         try: csrf_dni = csrf_signer.loads(token, max_age=604800)
         except Exception: return JSONResponse(status_code=403, content={"msg": "CSRF Token inválido o expirado."})

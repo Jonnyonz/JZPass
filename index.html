@@ -212,6 +212,19 @@
         <div class="pie">Powered by JZ Tech Solutions<br><a href="/privacy.html">Privacidad</a> · <a href="/terms.html">Términos de Uso</a></div>
     </div>
 
+    <!-- Segundo paso del login (2.18.0): solo para quien activo la verificacion en dos pasos -->
+    <div id="v-mfa" class="auth hidden">
+        <div class="auth-logo"><svg width="46" height="64" viewBox="0 0 203 281"><use href="#logo-path"></use></svg><h1>JZPass</h1><p>Verificación en dos pasos</p></div>
+        <form class="card card-l" onsubmit="hacerMfa(); return false;">
+            <label class="lbl">Código de tu app de autenticación</label>
+            <div class="field"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg><input id="m-codigo" class="mono" autocomplete="one-time-code" maxlength="11" required></div>
+            <div id="m-msg" class="msg"></div>
+            <button id="btn-mfa" class="btn" type="submit">Verificar</button>
+            <button type="button" class="btn-sf" style="justify-content:center" onclick="vista('v-login')">Volver</button>
+        </form>
+        <div class="pie">¿Perdiste el celular? Escribí uno de tus códigos de recuperación.</div>
+    </div>
+
     <!-- Cambio de clave provisoria -->
     <div id="v-clave" class="auth hidden">
         <div class="auth-logo"><svg width="46" height="64" viewBox="0 0 203 281"><use href="#logo-path"></use></svg><h1>JZPass</h1><p>Primer ingreso: elegí tu clave</p></div>
@@ -283,10 +296,20 @@
         </div>
     </div>
 
+    <!-- Hoja: verificacion en dos pasos del propio usuario (2.18.0) -->
+    <div id="h-mfa" class="sheet-wrap hidden" onclick="if(event.target===this) cerrarHoja('h-mfa')">
+        <div class="sheet">
+            <div class="handle"></div>
+            <div class="sheet-h"><span>Verificación en dos pasos</span><button onclick="cerrarHoja('h-mfa')" aria-label="Cerrar"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button></div>
+            <div id="mfa-cuerpo" style="display:flex;flex-direction:column;gap:12px"></div>
+        </div>
+    </div>
+
     <div id="toast" class="toast hidden"></div>
     <input type="file" id="s-adj" class="hidden" accept=".pdf,.jpg,.jpeg,.png,image/jpeg,image/png,application/pdf" onchange="docElegido(this)">
 </div>
 
+<script src="/jz/seguridad.js?v=0.3.0"></script>
 <script>
     // Estado: todo sale de los endpoints actuales (/api/empleado/datos, /api/fichar, /api/solicitud/*, /api/anuncios/*,
     // y para el encargado /api/datos_panel + /api/admin/estado_solicitud). Nada se asume: lo que la API no devuelve no se muestra.
@@ -342,7 +365,11 @@
     function toast(t) { const el = document.getElementById('toast'); el.textContent = t; el.classList.remove('hidden'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.add('hidden'), 2600); }
     function abrirHoja(id) { document.getElementById(id).classList.remove('hidden'); }
     function cerrarHoja(id) { document.getElementById(id).classList.add('hidden'); }
-    window.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('.sheet-wrap').forEach(h => h.classList.add('hidden')); });
+    window.addEventListener('keydown', e => {
+        if (e.key !== 'Escape') return;
+        document.querySelectorAll('.sheet-wrap').forEach(h => h.classList.add('hidden'));
+        if (!document.getElementById('v-mfa').classList.contains('hidden')) vista('v-login');
+    });
 
     async function req(url, data = {}) {
         let fd = data instanceof FormData ? data : Object.entries(data).reduce((f, [k, v]) => (f.append(k, v), f), new FormData());
@@ -358,7 +385,7 @@
     async function recargar() { try { let r = await fetch('/api/empleado/datos'); if (r.ok) { cargarDatos(await r.json()); return true; } if (r.status === 401) vista('v-login'); } catch (e) {} return false; }
 
     // --- arranque, setup, login, clave ---
-    function vista(id) { ['v-setup', 'v-login', 'v-clave', 'v-app'].forEach(v => document.getElementById(v).classList.toggle('hidden', v !== id)); }
+    function vista(id) { ['v-setup', 'v-login', 'v-mfa', 'v-clave', 'v-app'].forEach(v => document.getElementById(v).classList.toggle('hidden', v !== id)); }
     async function init() {
         try { let rs = await fetch('/api/setup/status'); if (rs.ok && (await rs.json()).needs_setup) { vista('v-setup'); return; } } catch (e) {}
         await cargarCsrf();
@@ -382,12 +409,87 @@
         const btn = document.getElementById('btn-login'), msg = document.getElementById('l-msg'), orig = btn.innerHTML;
         btn.disabled = true; btn.innerHTML = '<div class="loader"></div>'; msg.textContent = "";
         let r = await req('/api/login', {dni: d, password: p});
+        // 2.18.0: tras fallos de la cuenta el servidor pide el captcha; el navegador lo resuelve solo (~1 s) y reintenta.
+        if (!r.ok && r.data.captcha) {
+            msg.className = 'msg ok'; msg.textContent = "Verificando el dispositivo...";
+            let c = ''; try { c = await jzCaptcha('/api/captcha'); } catch (e) {}
+            msg.className = 'msg'; msg.textContent = '';
+            r = c ? await req('/api/login', {dni: d, password: p, captcha: c}) : {ok: false, data: {msg: "No se pudo completar la verificación. Probá de nuevo."}};
+        }
         btn.disabled = false; btn.innerHTML = orig;
         if (!r.ok) { msg.textContent = r.data.msg || "Error de credenciales."; return; }
         localStorage.setItem('jzpass_dni', dniLocal = d);
         document.getElementById('l-pass').value = '';
+        if (r.data.mfa) {
+            mfaTicket = r.data.ticket;
+            document.getElementById('m-codigo').value = ''; document.getElementById('m-msg').textContent = '';
+            vista('v-mfa'); document.getElementById('m-codigo').focus();
+            return;
+        }
+        await entrar(r);
+    }
+    let mfaTicket = '';
+    async function entrar(r) { await cargarCsrf(); if (r.data.req_cambio === 1) vista('v-clave'); else await recargar(); }
+    async function hacerMfa() {
+        const c = document.getElementById('m-codigo').value.trim();
+        if (!c) return;
+        const btn = document.getElementById('btn-mfa'), msg = document.getElementById('m-msg');
+        btn.disabled = true; msg.textContent = '';
+        let r = await req('/api/login/mfa', {ticket: mfaTicket, codigo: c});
+        btn.disabled = false;
+        if (!r.ok) {
+            if (r.data.reiniciar) { vista('v-login'); document.getElementById('l-msg').textContent = r.data.msg; return; }
+            msg.textContent = r.data.msg || "Código incorrecto."; document.getElementById('m-codigo').select(); return;
+        }
+        mfaTicket = '';
+        await entrar(r);
+    }
+
+    // --- verificacion en dos pasos (Legajo) ---
+    let mfaSecreto = '';
+    function mfaCuerpo(html) { document.getElementById('mfa-cuerpo').innerHTML = html; }
+    const MFA_APPS = 'una app de autenticación del celular (Google Authenticator, Microsoft Authenticator o Authy)';
+    async function abrirMfa() {
+        mfaCuerpo('<div class="legal" style="text-align:center">Cargando...</div>'); abrirHoja('h-mfa');
+        let e = null; try { let r = await fetch('/api/mfa'); if (r.ok) e = await r.json(); } catch (x) {}
+        if (!e) { mfaCuerpo('<div class="msg">No se pudo consultar. Revisá la conexión.</div>'); return; }
+        if (e.activo) mfaCuerpo(`<p class="legal" style="margin:0"><span class="badge b-ok">Activada</span> Para entrar te pedimos tu clave y el código de ${MFA_APPS}. Te quedan <b>${e.codigos_restantes}</b> códigos de recuperación.</p>
+            <div class="fg"><label class="lbl">Código actual (o uno de recuperación)</label><input id="mfa-cod" class="mono" autocomplete="one-time-code" maxlength="11"></div>
+            <div class="fg"><label class="lbl">Tu clave</label><input id="mfa-clave" type="password" autocomplete="current-password"></div>
+            <div id="mfa-msg" class="msg"></div>
+            <button class="btn" style="background:var(--dg)" onclick="mfaDesactivar()">Desactivar</button>`);
+        else mfaCuerpo(`<p class="legal" style="margin:0">Hoy entrás solo con tu clave. Si la activás, además te vamos a pedir un código de 6 números de ${MFA_APPS}. Así, aunque alguien sepa tu clave, no puede entrar.</p>
+            <button class="btn" onclick="mfaIniciar()">Activar</button>`);
+    }
+    async function mfaIniciar() {
+        let r = await req('/api/mfa/iniciar');
+        if (!r.ok) { toast(r.data.msg || 'No se pudo empezar.'); return; }
+        mfaSecreto = r.data.secreto;
+        mfaCuerpo(`<p class="legal" style="margin:0"><b>1.</b> En ${MFA_APPS} agregá una cuenta escaneando el código o tocando <b>Abrir en la app</b> si estás en este celular.</p>
+            <div style="display:flex;justify-content:center"><div style="background:#fff;padding:8px;border-radius:8px;line-height:0">${r.data.qr}</div></div>
+            <a class="btn-sf" style="justify-content:center;text-decoration:none" href="${esc(r.data.uri)}">Abrir en la app</a>
+            <p class="legal" style="margin:0;text-align:center">¿No podés? Cargá esta clave a mano:<br><b class="mono" style="word-break:break-all">${esc(mfaSecreto.match(/.{1,4}/g).join(' '))}</b></p>
+            <p class="legal" style="margin:0"><b>2.</b> Escribí el código que muestra la app y tu clave de JZPass.</p>
+            <div class="fg"><label class="lbl">Código de 6 números</label><input id="mfa-cod" class="mono" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></div>
+            <div class="fg"><label class="lbl">Tu clave</label><input id="mfa-clave" type="password" autocomplete="current-password"></div>
+            <div id="mfa-msg" class="msg"></div>
+            <button class="btn" onclick="mfaActivar()">Activar</button>`);
+    }
+    async function mfaActivar() {
+        const msg = document.getElementById('mfa-msg');
+        let r = await req('/api/mfa/activar', {secreto: mfaSecreto, codigo: document.getElementById('mfa-cod').value, clave: document.getElementById('mfa-clave').value});
+        if (!r.ok) { msg.textContent = r.data.msg || 'No se pudo activar.'; return; }
+        mfaSecreto = '';
         await cargarCsrf();
-        if (r.data.req_cambio === 1) vista('v-clave'); else await recargar();
+        mfaCuerpo(`<p class="legal" style="margin:0"><span class="badge b-ok">Activada</span> Guardá estos códigos en un lugar seguro (anotalos o sacales foto). Si perdés el celular, cada uno te deja entrar <b>una sola vez</b>. No se vuelven a mostrar.</p>
+            <div class="card" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:14px;text-align:center">${r.data.codigos.map(c => `<b class="mono">${esc(c)}</b>`).join('')}</div>
+            <button class="btn" onclick="cerrarHoja('h-mfa')">Listo, ya los guardé</button>`);
+    }
+    async function mfaDesactivar() {
+        const msg = document.getElementById('mfa-msg');
+        let r = await req('/api/mfa/desactivar', {codigo: document.getElementById('mfa-cod').value, clave: document.getElementById('mfa-clave').value});
+        if (!r.ok) { msg.textContent = r.data.msg || 'No se pudo desactivar.'; return; }
+        cerrarHoja('h-mfa'); toast('Verificación en dos pasos desactivada.');
     }
     async function cambiarClave() {
         const msg = document.getElementById('c-msg');
@@ -645,6 +747,7 @@
             <div class="card kv"><span>DNI / Legajo</span><b class="mono">${esc(dniLocal || '—')}</b></div>
             <div class="card kv"><span>Sucursal</span><b>${esc(D.sucursal || '—')}</b></div>
             <div class="card kv"><span>Rol</span><b>${rol}</b></div>
+            <button class="btn-sf" onclick="abrirMfa()"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>Verificación en dos pasos</button>
             <button class="btn-sf" onclick="toggleTheme()">${svg('luna', 17)}${oscuro ? 'Tema oscuro activado' : 'Tema claro activado'}</button>
             ${D.rol <= 1 ? `<button class="btn-sf" onclick="location.href='/panel'">${svg('admin', 17)}${D.rol === 0 ? 'Administrar el sistema (panel)' : 'Ir al panel (francos y convocatorias)'}</button>` : ''}
             <button class="btn-salir" onclick="logout()">${svg('salir', 16)}Cerrar sesión</button>
