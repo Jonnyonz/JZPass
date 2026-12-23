@@ -2,6 +2,29 @@
 
 Cambios de JZPass, del más nuevo al más viejo. Cada entrada corresponde a un push a `main`.
 
+## 2.22.0 — 2026-12-23
+
+Tag `v2.22.0`.
+
+### Nuevo
+- **Home office.** En un día de home office el empleado ficha desde cualquier lugar: no se controla la distancia a
+  la sucursal. Hay dos maneras de definir esos días, y se pueden usar juntas:
+  - **Días fijos en el legajo** (*Días fijos de home office*: por ejemplo martes y jueves). Los cambia solo el
+    administrador.
+  - **Pedido por fecha:** en *Ajustes → Conceptos* se crea un concepto por días con *Home office: Sí* (por ejemplo
+    HOME OFFICE). El empleado lo pide desde la app como cualquier solicitud y, una vez aprobado, esos días ficha
+    desde donde esté. A diferencia de una licencia, no le impide fichar ni cuenta como día de licencia.
+- El fichaje hecho fuera del radio en un día de home office queda marcado: *Home office* en Inicio y en
+  Asistencias del panel, y *Trabajado (home office)* en el reporte detallado. Si ese día ficha en la sucursal, es
+  un fichaje común.
+- La app le avisa al empleado en Inicio cuando hoy le toca home office.
+
+### Para tener en cuenta
+- Viene sin nada configurado: mientras no se tilden días en un legajo ni se cree un concepto de home office, todo
+  funciona como antes.
+- En home office la ubicación de la entrada se guarda igual que siempre (está en Privacidad). Un día de home office
+  sin fichar es una falta, como cualquier otro día.
+
 ## 2.21.1 — 2026-12-23
 
 Tag `v2.21.1`.

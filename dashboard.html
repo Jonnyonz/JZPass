@@ -591,6 +591,7 @@
         <div class="fg"><label>Hora de entrada</label><input type="time" id="eHE" required></div>
         <div class="fg"><label>Hora de salida</label><input type="time" id="eHS" required></div>
         <div class="fg span"><label>Días laborables</label><div id="eDias" style="display:flex; flex-wrap:wrap; gap:6px 14px;" title="Los días sin tildar no cuentan como falta."></div></div>
+        <div class="fg span"><label>Días fijos de home office</label><div id="eRemoto" style="display:flex; flex-wrap:wrap; gap:6px 14px;"></div><small class="muted">Esos días ficha desde cualquier lugar: no se controla la distancia a la sucursal. Para días sueltos, creá en Ajustes un concepto de solicitud con Home office: Sí.</small></div>
         <div class="fg span"><label class="chk"><input type="checkbox" id="eExtraLibre"> Hace horas extra por su cuenta</label><small class="muted">Con la casilla, lo que fiche de más queda por aprobar en Asistencias. Sin la casilla solo suma horas extra si se las piden desde su ficha y las acepta en la app. Vale si está activo Contar Horas Extra.</small></div>
         <div class="fg"><label>Estado</label><select id="eA" onchange="toggleFechaBaja()"><option value="1">Activo</option><option value="0">Inactivo</option></select></div>
         <div class="fg hidden" id="g-fecha-baja"><label>Fecha de baja</label><input type="date" id="eFB" title="Último día que se informa en el reporte. Vacío: hoy."></div>
@@ -668,7 +669,7 @@
 
 <div id="m-concepto" class="modal hidden" onclick="if(event.target===this) cerrarM(this.id)"><div class="panel">
     <div class="panel-h"><h3 id="tp-title">Nuevo tipo de solicitud</h3><button class="x" onclick="cerrarM('m-concepto')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button></div>
-    <div class="panel-b"><div class="fgrid"><div class="fg span"><label>Nombre</label><input type="text" id="tp_nombre" placeholder="Ej: MUDANZA" style="text-transform:uppercase;"></div><div class="fg"><label>Naturaleza</label><select id="tp_tipo"><option value="HORAS">Por horas</option><option value="DIAS">Por días</option></select></div><div class="fg"><label>Certificado</label><select id="tp_foto"><option value="0">Opcional</option><option value="1">Obligatorio</option></select></div><div class="fg"><label>Documentos</label><select id="tp_cierre"><option value="0">Uno, al pedir</option><option value="1">Dos: al pedir y al volver</option></select></div><div class="fg"><label>Descuenta vacaciones</label><select id="tp_desc"><option value="0">No</option><option value="1">Sí</option></select></div><div class="fg"><label>Horas pagas por día</label><input type="number" id="tp_horas" value="0" step="0.5"></div></div></div>
+    <div class="panel-b"><div class="fgrid"><div class="fg span"><label>Nombre</label><input type="text" id="tp_nombre" placeholder="Ej: MUDANZA" style="text-transform:uppercase;"></div><div class="fg"><label>Naturaleza</label><select id="tp_tipo"><option value="HORAS">Por horas</option><option value="DIAS">Por días</option></select></div><div class="fg"><label>Certificado</label><select id="tp_foto"><option value="0">Opcional</option><option value="1">Obligatorio</option></select></div><div class="fg"><label>Documentos</label><select id="tp_cierre"><option value="0">Uno, al pedir</option><option value="1">Dos: al pedir y al volver</option></select></div><div class="fg"><label>Descuenta vacaciones</label><select id="tp_desc"><option value="0">No</option><option value="1">Sí</option></select></div><div class="fg"><label>Home office</label><select id="tp_remoto"><option value="0">No</option><option value="1">Sí (por días)</option></select></div><div class="fg"><label>Horas pagas por día</label><input type="number" id="tp_horas" value="0" step="0.5"></div></div></div>
     <div class="panel-ft"><button class="btn" onclick="cerrarM('m-concepto')">Cancelar</button><button class="btn btn-p" id="btn-crear-concepto" onclick="crearConcepto()">Guardar</button></div>
 </div></div>
 
@@ -929,7 +930,7 @@
         else if(f_date < hoy()) { salida = minsToHM(t_sal).padStart(5, '0'); salidaAuto = true; }
         let total = salida ? timeToMins(salida) - t_in : null;
         let lim = parseFloat(dG.config.distancia_gps) || 0, dist = parseFloat(x.distancia) || 0;
-        return { f_date, f_in, t_in, t_ent, t_sal, tarde, minTarde: tarde ? t_in - t_ent : 0, franco, esFer, salida, salidaAuto, anticipada, total, fuera: lim > 0 && dist > lim, dist, manual: !!(x.motivo_entrada), u, sucObj };
+        return { f_date, f_in, t_in, t_ent, t_sal, tarde, minTarde: tarde ? t_in - t_ent : 0, franco, esFer, salida, salidaAuto, anticipada, total, fuera: !x.remoto && lim > 0 && dist > lim, remoto: !!x.remoto, dist, manual: !!(x.motivo_entrada), u, sucObj };
     }
 
     // Empleados activos sin fichaje el dia d, con la razon (feriado, franco, permiso o falta).
@@ -943,7 +944,7 @@
             let es_feriado_abierto = sucAbre(fersHoy, u.sucursal);
             let es_convocado = dG.convocados.find(c => c.dni === u.dni && c.fecha === d);
             let franco = dG.francos.find(f => f.fecha === d && f.dni === u.dni);
-            let sol = dG.solicitudes.find(s => s.dni === u.dni && s.estado === 'APROBADA' && s.fecha_ausencia <= d && (s.fecha_fin >= d || s.fecha_fin === ''));
+            let sol = dG.solicitudes.find(s => s.dni === u.dni && s.estado === 'APROBADA' && s.fecha_ausencia <= d && (s.fecha_fin >= d || s.fecha_fin === '') && !(dG.tipos_solicitud.find(t => t.nombre === s.concepto) || {}).remoto);
             let razon = "Falta injustificada", sinAviso = true;
             if(!esLaborable(u, d)) { razon = "No laborable"; sinAviso = false; }
             else if(fersHoy && !es_feriado_abierto) { razon = "Feriado cerrado"; sinAviso = false; }
@@ -1087,6 +1088,7 @@
                 let x = fichHoy.find(f => f.dni === u.dni);
                 if(x) {
                     let c = calcFichaje(x), dot = 'var(--ok)', sub = 'Dentro del radio · ' + Math.round(c.dist) + ' m', subc = 'var(--ts)';
+                    if(c.remoto) sub = 'Home office';
                     if(c.fuera) { dot = 'var(--dg)'; sub = 'Fichó fuera del radio · ' + Math.round(c.dist) + ' m'; subc = 'var(--dgt)'; }
                     else if(c.manual) { dot = 'var(--ac)'; sub = 'Entrada corregida: ' + x.motivo_entrada; }
                     else if(c.tarde) { dot = 'var(--wn)'; sub = 'Llegada tarde · ' + c.minTarde + ' min'; subc = 'var(--wnt)'; }
@@ -1111,7 +1113,7 @@
             let estIn = c.franco ? `<small style="color:var(--okt)">A tiempo (franco)</small>` : c.tarde ? `<small style="color:var(--wnt)">Llegada tarde · ${c.minTarde} min</small>` : `<small style="color:var(--okt)">A tiempo</small>`;
             if(c.manual) estIn += `<br><small style="color:var(--act)">Corregido: ${esc(x.motivo_entrada)}</small>`;
             let sal = c.salida ? `<b class="mono">${esc(c.salida)}</b><br><small style="color:${c.salidaAuto ? 'var(--tm)' : c.anticipada ? 'var(--dgt)' : 'var(--okt)'}">${c.salidaAuto ? 'Cierre automático' : c.anticipada ? 'Salida anticipada' : 'A tiempo'}${x.salida_manual && x.motivo_salida && x.motivo_salida !== 'App JZ PASS' ? ' · ' + esc(x.motivo_salida) : ''}</small>` : `<b class="mono muted">—</b><br><small class="muted">En curso</small>`;
-            let gps = c.fuera ? `<span class="badge b-dg" style="text-transform:none;">FUERA · ${Math.round(c.dist)} m</span>` : `<span class="badge b-ok" style="text-transform:none;">OK · ${Math.round(c.dist)} m</span>`;
+            let gps = c.remoto ? `<span class="badge b-ne" style="text-transform:none;">HOME OFFICE</span>` : c.fuera ? `<span class="badge b-dg" style="text-transform:none;">FUERA · ${Math.round(c.dist)} m</span>` : `<span class="badge b-ok" style="text-transform:none;">OK · ${Math.round(c.dist)} m</span>`;
             if(x.minutos_extra) sal += `<br><small title="${esc(x.extra_por || '')}" style="color:${x.extra_estado === 'APROBADA' ? 'var(--okt)' : x.extra_estado === 'RECHAZADA' ? 'var(--tm)' : 'var(--wnt)'}">Extra ${minsToHM(x.minutos_extra)} h · ${EXTRA_TXT[x.extra_estado] || ''}</small>`;
             let acts = (!x.salida_manual ? `<button class="btn-link" onclick="abrirSalida(${x.id})">Forzar salida</button> ` : '') + `<button class="btn-link" onclick="abrirCorregirEntrada(${x.id}, '${c.f_in}')">Corregir</button>`;
             if(x.minutos_extra) acts += '<br>' + (x.extra_estado !== 'APROBADA' ? `<button class="btn-link" onclick="accion('extra_estado', {d1: ${x.id}, d2: 'APROBADA'})">Aprobar extra</button>` : '') + (x.extra_estado !== 'RECHAZADA' ? ` <button class="btn-link" onclick="accion('extra_estado', {d1: ${x.id}, d2: 'RECHAZADA'})">Rechazar extra</button>` : '');
@@ -1336,7 +1338,7 @@
         let estado = (bloqueado ? '<span class="badge b-dg">Bloqueado</span>' : u.activo ? '<span class="badge b-ok">Activo</span>' : `<span class="badge b-ne">Inactivo${u.fecha_baja ? ' · baja ' + fmtFA(u.fecha_baja) : ''}</span>`)
             + (u.mfa ? ' <span class="badge b-in" title="Entra con clave y código de su celular">2 pasos</span>' : '');
         let dom = [u.calle, u.altura].filter(Boolean).join(' ') + (u.depto ? ' · ' + u.depto : '') + (u.cp ? ' · CP ' + u.cp : '');
-        let datos = [['DNI / Legajo', `<span class="mono">${esc(u.dni)}</span>`], ['Rol', rolTxt(u.rol)], ['Sucursal', esc(u.sucursal)], ['Turno fijo', `<span class="mono">${esc(u.hora_entrada)} – ${esc(u.hora_salida)}</span>`], ['Días laborables', diasLab(u).map(i => DIAS_CORTOS[i]).join(' · ')], ...(dG.config.horas_extra ? [['Horas extra', u.extra_libre ? 'Por su cuenta, con aprobación' : 'Solo por pedido']] : []), ['Correo', esc(u.mail) || '—'], ['Teléfono', `<span class="mono">${esc(u.telefono) || '—'}</span>`], ['Domicilio', esc(dom) || '—']];
+        let datos = [['DNI / Legajo', `<span class="mono">${esc(u.dni)}</span>`], ['Rol', rolTxt(u.rol)], ['Sucursal', esc(u.sucursal)], ['Turno fijo', `<span class="mono">${esc(u.hora_entrada)} – ${esc(u.hora_salida)}</span>`], ['Días laborables', diasLab(u).map(i => DIAS_CORTOS[i]).join(' · ')], ...(dG.config.horas_extra ? [['Horas extra', u.extra_libre ? 'Por su cuenta, con aprobación' : 'Solo por pedido']] : []), ...(u.dias_remoto ? [['Home office', u.dias_remoto.split(',').map(i => DIAS_CORTOS[i]).join(' · ')]] : []), ['Correo', esc(u.mail) || '—'], ['Teléfono', `<span class="mono">${esc(u.telefono) || '—'}</span>`], ['Domicilio', esc(dom) || '—']];
         let acts = `<button class="btn btn-p" onclick="abrirU('${esc(u.dni)}')">Editar</button>`
             + (bloqueado ? `<button class="btn" style="color:var(--wnt);" onclick="accion('desbloquear_user', {d1:'${esc(u.dni)}'})">Desbloquear</button>` : '')
             + `<button class="btn" onclick="if(confirm('¿Generar una clave nueva para ${esc(u.nombre)}? Se muestra una sola vez.')) accion('reset_pass',{d1:'${esc(u.dni)}'})">Restablecer clave</button>`
@@ -1365,6 +1367,8 @@
         }
         let lab = diasLab(d ? usuario(d) : null);
         document.getElementById('eExtraLibre').checked = !!(d && usuario(d).extra_libre);
+        let rem = ((d && usuario(d).dias_remoto) || '').split(',');
+        document.getElementById('eRemoto').innerHTML = DIAS_CORTOS.map((n, i) => `<label class="chk"><input type="checkbox" class="chk-rem" value="${i}" ${rem.includes(String(i)) ? 'checked' : ''}> ${n}</label>`).join('');
         document.getElementById('eDias').innerHTML = DIAS_CORTOS.map((n, i) => `<label class="chk"><input type="checkbox" class="chk-dia" value="${i}" ${lab.includes(String(i)) ? 'checked' : ''}> ${n}</label>`).join('');
         toggleFechaBaja(); abrirM('m-u');
     }
@@ -1377,7 +1381,7 @@
     function toggleFechaBaja() { document.getElementById('g-fecha-baja').classList.toggle('hidden', v('eA') !== '0'); }
     async function guardarUsuario(e) {
         e.preventDefault();
-        let payload = { d1: v('eD'), d2: v('eN'), d3: v('eR'), d4: v('eS'), d5: v('eHE'), d6: v('eHS'), d8: v('eA'), d9: v('eVac'), dias: [...document.querySelectorAll('.chk-dia:checked')].map(c => c.value).join(','), fecha_baja: v('eFB'), calle: v('eCalle'), altura: v('eAltura'), depto: v('eDepto'), cp: v('eCP'), mail: v('eMail'), tel: v('eTel'), extra_libre: document.getElementById('eExtraLibre').checked ? 1 : 0 };
+        let payload = { d1: v('eD'), d2: v('eN'), d3: v('eR'), d4: v('eS'), d5: v('eHE'), d6: v('eHS'), d8: v('eA'), d9: v('eVac'), dias: [...document.querySelectorAll('.chk-dia:checked')].map(c => c.value).join(','), fecha_baja: v('eFB'), calle: v('eCalle'), altura: v('eAltura'), depto: v('eDepto'), cp: v('eCP'), mail: v('eMail'), tel: v('eTel'), extra_libre: document.getElementById('eExtraLibre').checked ? 1 : 0, dias_remoto: [...document.querySelectorAll('.chk-rem:checked')].map(c => c.value).join(',') };
         let fileInput = document.getElementById('eMapa'); if(fileInput.files.length > 0) payload.mapa = fileInput.files[0];
         let action = v('eOld') === '' ? 'crear_user' : 'editar_user';
         if(action === 'editar_user') { payload.d_new = payload.d1; payload.d1 = v('eOld'); }
@@ -1445,14 +1449,14 @@
         accion('guardar_config', { empresa: v('c_empresa'), color: v('c_color'), gps: v('c_gps'), tol: v('c_tol'), anti: v('c_anti'), vac_ant: v('c_vac'), intentos: v('c_log'), jornada: v('c_jornada'), f_manana: v('c_fmanana'), f_tarde: v('c_ftarde'), gps_est: v('c_gps_est'), enc_aprueba: v('c_enc_aprueba'), pw_pre: v('c_pwpre'), pw_suf: v('c_pwsuf'), vac_base: v('c_vac_base'), conf_vac: v('c_conf_vac'), conf_txt: v('c_conf_txt'), h_extra: v('c_h_extra'), extra_min: v('c_extra_min') || 0 });
     }
     function renderConceptos() {
-        document.getElementById('b-conceptos').innerHTML = dG.tipos_solicitud.map(t => `<div class="c"><div class="l1"><b>${esc(t.nombre)}</b><span class="badge b-ne">Por ${t.tipo === 'DIAS' ? 'días' : 'horas'}</span></div><div class="rg"><div><span>Exige certificado</span><b style="color:${t.requiere_foto === 1 ? 'var(--dgt)' : 'var(--ts)'}">${t.requiere_foto === 1 ? 'Obligatorio' : 'Opcional'}</b></div><div><span>Documentos</span><b>${t.requiere_cierre === 1 ? 'Dos (constancia al volver)' : 'Uno'}</b></div><div><span>Resta vacaciones</span><b style="color:${t.descuenta_dias === 1 ? 'var(--wnt)' : 'var(--ts)'}">${t.descuenta_dias === 1 ? 'Sí' : 'No'}</b></div><div><span>Carga horaria</span><b class="mono">${t.horas_por_dia} h / día</b></div></div><div class="ft"><button class="btn-link" onclick="abrirConcepto('${esc(t.nombre)}')">Editar</button><button class="btn-link dg ml" onclick="if(confirm('¿Eliminar el concepto ${esc(t.nombre)}?')) accion('borrar_concepto',{nombre:'${esc(t.nombre)}'})">Borrar</button></div></div>`).join('')
+        document.getElementById('b-conceptos').innerHTML = dG.tipos_solicitud.map(t => `<div class="c"><div class="l1"><b>${esc(t.nombre)}</b><span class="badge b-ne">Por ${t.tipo === 'DIAS' ? 'días' : 'horas'}${t.remoto ? ' · home office' : ''}</span></div><div class="rg"><div><span>Exige certificado</span><b style="color:${t.requiere_foto === 1 ? 'var(--dgt)' : 'var(--ts)'}">${t.requiere_foto === 1 ? 'Obligatorio' : 'Opcional'}</b></div><div><span>Documentos</span><b>${t.requiere_cierre === 1 ? 'Dos (constancia al volver)' : 'Uno'}</b></div><div><span>Resta vacaciones</span><b style="color:${t.descuenta_dias === 1 ? 'var(--wnt)' : 'var(--ts)'}">${t.descuenta_dias === 1 ? 'Sí' : 'No'}</b></div><div><span>Carga horaria</span><b class="mono">${t.horas_por_dia} h / día</b></div></div><div class="ft"><button class="btn-link" onclick="abrirConcepto('${esc(t.nombre)}')">Editar</button><button class="btn-link dg ml" onclick="if(confirm('¿Eliminar el concepto ${esc(t.nombre)}?')) accion('borrar_concepto',{nombre:'${esc(t.nombre)}'})">Borrar</button></div></div>`).join('')
             + `<button class="add" onclick="abrirConcepto(null)">${svg('plus', 20)}Añadir Parámetro</button>`;
     }
     function abrirConcepto(n) {
         let t = n ? dG.tipos_solicitud.find(x => x.nombre === n) : null;
         document.getElementById('tp-title').textContent = t ? 'Editar · ' + t.nombre : 'Nuevo tipo de solicitud';
         document.getElementById('tp_nombre').value = t ? t.nombre : ''; document.getElementById('tp_nombre').readOnly = !!t;
-        document.getElementById('tp_tipo').value = t ? t.tipo : 'HORAS'; document.getElementById('tp_foto').value = t ? t.requiere_foto : 0; document.getElementById('tp_desc').value = t ? t.descuenta_dias : 0; document.getElementById('tp_cierre').value = t ? (t.requiere_cierre || 0) : 0; document.getElementById('tp_horas').value = t ? t.horas_por_dia : 0;
+        document.getElementById('tp_tipo').value = t ? t.tipo : 'HORAS'; document.getElementById('tp_foto').value = t ? t.requiere_foto : 0; document.getElementById('tp_desc').value = t ? t.descuenta_dias : 0; document.getElementById('tp_remoto').value = t ? (t.remoto || 0) : 0; document.getElementById('tp_cierre').value = t ? (t.requiere_cierre || 0) : 0; document.getElementById('tp_horas').value = t ? t.horas_por_dia : 0;
         document.getElementById('btn-crear-concepto').textContent = t ? 'Guardar cambios' : 'Añadir Parámetro';
         abrirM('m-concepto');
     }
@@ -1460,7 +1464,7 @@
         let nombre = v('tp_nombre').trim();
         if(!nombre) { alert('Escribí un nombre para el concepto (Ej: MUDANZA).'); return; }
         let btn = document.getElementById('btn-crear-concepto'); btn.disabled = true;
-        try { cerrarM('m-concepto'); await accion('guardar_concepto', {nombre: nombre.toUpperCase(), tipo: v('tp_tipo'), foto: v('tp_foto'), desc: v('tp_desc'), horas: v('tp_horas'), cierre: v('tp_cierre')}); } finally { btn.disabled = false; }
+        try { cerrarM('m-concepto'); await accion('guardar_concepto', {nombre: nombre.toUpperCase(), tipo: v('tp_tipo'), foto: v('tp_foto'), desc: v('tp_desc'), horas: v('tp_horas'), cierre: v('tp_cierre'), remoto: v('tp_remoto')}); } finally { btn.disabled = false; }
     }
     // Importacion CSV: zona de arrastre sobre el input de archivo de siempre.
     function csvElegido() { let f = document.getElementById('csv_file').files[0]; document.getElementById('drop-t').textContent = f ? 'Archivo elegido: ' + f.name : 'Soltá el archivo .csv acá o hacé clic para elegirlo'; }

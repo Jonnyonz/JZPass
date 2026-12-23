@@ -26,7 +26,7 @@ def calc_dist(lat1, lon1, lat2, lon2):
 @router.get("/api/empleado/datos")
 async def emp_datos(request: Request, user: dict = Depends(requiere_sesion)):
     async with get_db() as db:
-        u = await db.fetchrow("SELECT nombre, rol, sucursal, dias_vacaciones FROM usuarios WHERE dni=$1", user['dni'])
+        u = await db.fetchrow("SELECT nombre, rol, sucursal, dias_vacaciones, dias_remoto FROM usuarios WHERE dni=$1", user['dni'])
         sol = [dict(r) for r in await db.fetch("SELECT * FROM solicitudes WHERE dni=$1 ORDER BY id DESC", user['dni'])]
         fer = [dict(r) for r in await db.fetch("SELECT fecha, nombre FROM feriados")]
         fran = [dict(r) for r in await db.fetch("SELECT fecha, turno FROM mediofrancos WHERE dni=$1", user['dni'])]
@@ -58,7 +58,14 @@ async def emp_datos(request: Request, user: dict = Depends(requiere_sesion)):
             mis_francos = [dict(r) for r in await db.fetch("SELECT m.fecha, m.turno, u.nombre FROM mediofrancos m JOIN usuarios u ON m.dni=u.dni WHERE u.sucursal=$1", u['sucursal'])]
             mis_solic = [dict(r) for r in await db.fetch("SELECT s.fecha_ausencia, s.fecha_fin, s.concepto, u.nombre FROM solicitudes s JOIN usuarios u ON s.dni=u.dni WHERE u.sucursal=$1 AND s.estado='APROBADA'", u['sucursal'])]
 
-        return {"nombre": u['nombre'], "rol": u['rol'], "sucursal": u['sucursal'], "dias_vacaciones": u['dias_vacaciones'], "solicitudes": sol, "feriados": fer, "francos": fran, "config": cfg, "tipos_solicitud": tipos, "mis_empleados": mis_emp, "mis_convocatorias": mis_conv, "loc_francos": mis_francos, "loc_solic": mis_solic, "fichaje_hoy": fichaje_hoy, "pedidos_extra": pedidos}
+        return {"nombre": u['nombre'], "rol": u['rol'], "sucursal": u['sucursal'], "dias_vacaciones": u['dias_vacaciones'], "solicitudes": sol, "feriados": fer, "francos": fran, "config": cfg, "tipos_solicitud": tipos, "mis_empleados": mis_emp, "mis_convocatorias": mis_conv, "loc_francos": mis_francos, "loc_solic": mis_solic, "fichaje_hoy": fichaje_hoy, "pedidos_extra": pedidos,
+                "remoto_hoy": await dia_remoto(db, user['dni'], u['dias_remoto'], datetime.now().strftime("%Y-%m-%d"))}
+
+
+async def dia_remoto(db, dni: str, dias_remoto: str, hoy: str) -> bool:
+    """Home office (2.22.0): dia fijo del legajo o solicitud aprobada de un concepto marcado como home office."""
+    if str(datetime.strptime(hoy, "%Y-%m-%d").weekday()) in (dias_remoto or '').split(','): return True
+    return bool(await db.fetchval("SELECT 1 FROM solicitudes s JOIN tipos_solicitud ts ON s.concepto=ts.nombre WHERE s.dni=$1 AND ts.remoto=1 AND s.estado='APROBADA' AND $2 BETWEEN s.fecha_ausencia AND s.fecha_fin LIMIT 1", dni, hoy))
 
 
 @router.post("/api/fichar")
@@ -75,10 +82,10 @@ async def fichar(request: Request, lat: float = Form(...), lon: float = Form(...
             if tdelta_global < (cfg.get('anti_rebote_min', 5) * 60):
                 return JSONResponse(status_code=403, content={"msg": f"Sistema anti-rebote en curso. Aguarde {cfg.get('anti_rebote_min', 5)} minutos."})
 
-        lic = await db.fetchrow("SELECT s.concepto FROM solicitudes s JOIN tipos_solicitud ts ON s.concepto=ts.nombre WHERE s.dni=$1 AND ts.tipo='DIAS' AND s.estado='APROBADA' AND $2 BETWEEN s.fecha_ausencia AND s.fecha_fin", user['dni'], hoy)
+        lic = await db.fetchrow("SELECT s.concepto FROM solicitudes s JOIN tipos_solicitud ts ON s.concepto=ts.nombre WHERE s.dni=$1 AND ts.tipo='DIAS' AND COALESCE(ts.remoto,0)=0 AND s.estado='APROBADA' AND $2 BETWEEN s.fecha_ausencia AND s.fecha_fin", user['dni'], hoy)
         if lic: return JSONResponse(status_code=403, content={"msg": f"Usuario bajo concepto: {lic['concepto']}."})
 
-        u = await db.fetchrow("SELECT sucursal, activo, hora_entrada FROM usuarios WHERE dni=$1", user['dni'])
+        u = await db.fetchrow("SELECT sucursal, activo, hora_entrada, dias_remoto FROM usuarios WHERE dni=$1", user['dni'])
         if u['activo'] == 0: return JSONResponse(status_code=403, content={"msg": "Usuario inactivo."})
 
         ult_hoy = await db.fetchrow("SELECT id, fecha_hora, salida_manual FROM fichajes WHERE dni=$1 AND fecha_hora LIKE $2 ORDER BY id DESC LIMIT 1", user['dni'], f"{hoy}%")
@@ -89,7 +96,10 @@ async def fichar(request: Request, lat: float = Form(...), lon: float = Form(...
         dist = calc_dist(lat, lon, suc['lat'], suc['lon'])
         is_fuera_rango = dist > cfg.get('distancia_gps', 50)
 
-        if is_fuera_rango and cfg.get('gps_estricto', 1) == 1:
+        # Home office: ese dia no se controla la distancia; la ubicacion se guarda igual y el fichaje queda marcado.
+        remoto = is_fuera_rango and await dia_remoto(db, user['dni'], u['dias_remoto'], hoy)
+
+        if is_fuera_rango and not remoto and cfg.get('gps_estricto', 1) == 1:
             return JSONResponse(status_code=403, content={"msg": f"Fuera de rango establecido ({int(dist)}m. Límite: {int(cfg.get('distancia_gps', 50))}m)"})
 
         fer = await db.fetchrow("SELECT sucs_abren FROM feriados WHERE fecha=$1", hoy)
@@ -109,11 +119,11 @@ async def fichar(request: Request, lat: float = Form(...), lon: float = Form(...
                 if tdelta < limite_minimo_segundos:
                     return JSONResponse(status_code=403, content={"msg": f"Jornada mínima no cumplida ({cfg.get('jornada_minima_hs', 3.0)}hs)."})
 
-            motivo_sal = f"App JZ PASS [GPS {int(dist)}m]" if is_fuera_rango else "App JZ PASS"
+            motivo_sal = f"App JZ PASS [GPS {int(dist)}m]" if is_fuera_rango and not remoto else "App JZ PASS"
             await db.execute("UPDATE fichajes SET salida_manual=$1, motivo_salida=$2 WHERE id=$3", datetime.now().strftime("%H:%M"), motivo_sal, ult_hoy['id'])
             extra = await recalcular_extra(db, ult_hoy['id'])
             aviso = f" Quedaron {extra // 60}:{extra % 60:02d} h extra para aprobar." if extra else ""
-            return {"msg": f"Salida registrada con éxito ({int(dist)}m).{aviso}"}
+            return {"msg": f"Salida registrada con éxito ({'home office' if remoto else f'{int(dist)}m'}).{aviso}"}
         else:
             if es_feriado_abierto: h_ent = datetime.strptime(suc['hora_apertura_feriado'], "%H:%M")
             else:
@@ -129,9 +139,9 @@ async def fichar(request: Request, lat: float = Form(...), lon: float = Form(...
                 tarde = 1 if datetime.strptime(datetime.now().strftime("%H:%M"), "%H:%M") > h_ent else 0
             mins_tarde = minutos_tarde(datetime.now().strftime("%H:%M"), h_esperada) if tarde else 0
 
-            motivo_ent = f"[GPS {int(dist)}m - Auditoría]" if is_fuera_rango else ""
-            await db.execute("INSERT INTO fichajes (dni, sucursal, fecha_hora, lat, lon, distancia, tarde, motivo_entrada, minutos_tarde) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)", user['dni'], u['sucursal'], datetime.now().strftime("%Y-%m-%d %H:%M:%S"), float(lat), float(lon), float(dist), tarde, motivo_ent, mins_tarde)
-            return {"msg": f"Ingreso registrado con éxito ({int(dist)}m)"}
+            motivo_ent = f"[GPS {int(dist)}m - Auditoría]" if is_fuera_rango and not remoto else ""
+            await db.execute("INSERT INTO fichajes (dni, sucursal, fecha_hora, lat, lon, distancia, tarde, motivo_entrada, minutos_tarde, remoto) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)", user['dni'], u['sucursal'], datetime.now().strftime("%Y-%m-%d %H:%M:%S"), float(lat), float(lon), float(dist), tarde, motivo_ent, mins_tarde, int(remoto))
+            return {"msg": f"Ingreso registrado con éxito ({'home office' if remoto else f'{int(dist)}m'})"}
 
 
 @router.post("/api/solicitud/crear")

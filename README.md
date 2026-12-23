@@ -36,7 +36,8 @@ del navegador ("Agregar a la pantalla de inicio" / "Instalar app"): abre a panta
 cascarón sin red, pero el fichaje y las solicitudes exigen conexión. Tema claro/oscuro.
 - **Fichaje con GPS:** el navegador toma la ubicación y el servidor calcula la distancia a la
   sucursal del empleado. Si supera el límite configurado (50 m por defecto), el fichaje se
-  rechaza, salvo que el "GPS estricto" esté desactivado. Marca las llegadas tarde según la
+  rechaza, salvo que el "GPS estricto" esté desactivado o sea un día de home office del empleado
+  (días fijos en su legajo, o una solicitud aprobada de un concepto con "Home office: Sí"). Marca las llegadas tarde según la
   tolerancia y guarda los minutos de demora (contados desde la hora de entrada), evita fichajes duplicados (anti-rebote) y no deja fichar la salida antes de la
   jornada mínima. Si la sucursal del empleado está desactivada o no existe, el fichaje se rechaza
   con un aviso para que el administrador lo reasigne.

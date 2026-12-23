@@ -555,7 +555,7 @@
         document.getElementById('p-inicio').innerHTML = `
             <div style="display:flex;flex-direction:column;gap:14px">
             <div class="hero">
-                <div class="hero-top"><div><div class="hero-n">${esc(D.nombre)}</div><div class="hero-sub">Legajo <span class="mono">${esc(dniLocal || '—')}</span> · ${esc(D.sucursal || '')}</div></div>
+                <div class="hero-top"><div><div class="hero-n">${esc(D.nombre)}</div><div class="hero-sub">Legajo <span class="mono">${esc(dniLocal || '—')}</span> · ${esc(D.sucursal || '')}${D.remoto_hoy ? ' · Hoy: home office' : ''}</div></div>
                     <span class="badge b-info">${cerrado ? 'Jornada cerrada' : dentro ? 'En jornada' : 'Sin ingreso'}</span></div>
                 <div class="hero-row">
                     <div class="ring"><svg width="96" height="96" viewBox="0 0 100 100"><circle cx="50" cy="50" r="43" fill="none" stroke="var(--bd)" stroke-width="9" opacity=".55"></circle><circle cx="50" cy="50" r="43" fill="none" stroke="${dentro || cerrado ? 'var(--ok)' : 'var(--ac)'}" stroke-width="9" stroke-linecap="round" stroke-dasharray="270" stroke-dashoffset="${offset}"></circle></svg>

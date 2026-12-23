@@ -33,14 +33,14 @@ async def get_datos(request: Request, adm: dict = Depends(requiere_panel)):
         tipos = [dict(r) for r in await db.fetch("SELECT * FROM tipos_solicitud")]
 
         if adm['rol'] == 0:
-            usuarios = [dict(r) for r in await db.fetch("SELECT dni, nombre, rol, sucursal, bloqueado_hasta, activo, hora_entrada, hora_salida, dias_vacaciones, calle, altura, depto, cp, mail, telefono, mapa, fecha_baja, dias_laborables, extra_libre, (mfa_secret IS NOT NULL) AS mfa FROM usuarios")]
+            usuarios = [dict(r) for r in await db.fetch("SELECT dni, nombre, rol, sucursal, bloqueado_hasta, activo, hora_entrada, hora_salida, dias_vacaciones, calle, altura, depto, cp, mail, telefono, mapa, fecha_baja, dias_laborables, extra_libre, dias_remoto, (mfa_secret IS NOT NULL) AS mfa FROM usuarios")]
             sol = [dict(r) for r in await db.fetch("SELECT s.*, u.nombre, u.sucursal FROM solicitudes s JOIN usuarios u ON s.dni=u.dni ORDER BY s.id DESC")]
             fr = [dict(r) for r in await db.fetch("SELECT m.*, u.nombre, u.sucursal FROM mediofrancos m JOIN usuarios u ON m.dni=u.dni ORDER BY m.fecha DESC")]
             conv = [dict(r) for r in await db.fetch("SELECT fc.dni, fc.fecha, u.nombre, u.sucursal FROM feriados_convocados fc JOIN usuarios u ON fc.dni=u.dni")]
             fichajes = [dict(r) for r in await db.fetch("SELECT f.*, u.nombre, u.hora_entrada, u.hora_salida FROM fichajes f JOIN usuarios u ON f.dni=u.dni ORDER BY f.fecha_hora DESC LIMIT 1500")]
         else:
             suc = adm['sucursal']
-            usuarios = [dict(r) for r in await db.fetch("SELECT dni, nombre, rol, sucursal, bloqueado_hasta, activo, hora_entrada, hora_salida, dias_vacaciones, calle, altura, depto, cp, mail, telefono, mapa, fecha_baja, dias_laborables, extra_libre, (mfa_secret IS NOT NULL) AS mfa FROM usuarios WHERE sucursal=$1", suc)]
+            usuarios = [dict(r) for r in await db.fetch("SELECT dni, nombre, rol, sucursal, bloqueado_hasta, activo, hora_entrada, hora_salida, dias_vacaciones, calle, altura, depto, cp, mail, telefono, mapa, fecha_baja, dias_laborables, extra_libre, dias_remoto, (mfa_secret IS NOT NULL) AS mfa FROM usuarios WHERE sucursal=$1", suc)]
             sol = [dict(r) for r in await db.fetch("SELECT s.*, u.nombre, u.sucursal FROM solicitudes s JOIN usuarios u ON s.dni=u.dni WHERE u.sucursal=$1 ORDER BY s.id DESC", suc)]
             fr = [dict(r) for r in await db.fetch("SELECT m.*, u.nombre, u.sucursal FROM mediofrancos m JOIN usuarios u ON m.dni=u.dni WHERE u.sucursal=$1 ORDER BY m.fecha DESC", suc)]
             conv = [dict(r) for r in await db.fetch("SELECT fc.dni, fc.fecha, u.nombre, u.sucursal FROM feriados_convocados fc JOIN usuarios u ON fc.dni=u.dni WHERE u.sucursal=$1", suc)]
@@ -131,7 +131,7 @@ async def admin_actions(request: Request, action: str, adm: dict = Depends(requi
             elif action == "guardar_concepto":
                 nombre = str(form.get('nombre') or '').strip()
                 if not nombre: return JSONResponse(status_code=400, content={"msg": "El concepto necesita un nombre."})
-                await db.execute("INSERT INTO tipos_solicitud (nombre, tipo, requiere_foto, descuenta_dias, horas_por_dia, requiere_cierre) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (nombre) DO UPDATE SET tipo=EXCLUDED.tipo, requiere_foto=EXCLUDED.requiere_foto, descuenta_dias=EXCLUDED.descuenta_dias, horas_por_dia=EXCLUDED.horas_por_dia, requiere_cierre=EXCLUDED.requiere_cierre", nombre, str(form.get('tipo')), int(form.get('foto')), int(form.get('desc')), float(form.get('horas')), int(form.get('cierre') or 0))
+                await db.execute("INSERT INTO tipos_solicitud (nombre, tipo, requiere_foto, descuenta_dias, horas_por_dia, requiere_cierre, remoto) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (nombre) DO UPDATE SET remoto=EXCLUDED.remoto, tipo=EXCLUDED.tipo, requiere_foto=EXCLUDED.requiere_foto, descuenta_dias=EXCLUDED.descuenta_dias, horas_por_dia=EXCLUDED.horas_por_dia, requiere_cierre=EXCLUDED.requiere_cierre", nombre, str(form.get('tipo')), int(form.get('foto')), int(form.get('desc')), float(form.get('horas')), int(form.get('cierre') or 0), 1 if str(form.get('remoto')) == '1' and str(form.get('tipo')) == 'DIAS' else 0)
             elif action == "borrar_concepto":
                 await db.execute("DELETE FROM tipos_solicitud WHERE nombre=$1", str(form.get('nombre')))
             elif action == "guardar_config":
@@ -227,6 +227,8 @@ async def admin_actions(request: Request, action: str, adm: dict = Depends(requi
                 return JSONResponse(status_code=400, content={"msg": "Ya existe un usuario con ese DNI."})
             if form.get('extra_libre') is not None:
                 await db.execute("UPDATE usuarios SET extra_libre=$1 WHERE dni=$2", 1 if str(form.get('extra_libre')) == '1' else 0, str(d1))
+            if form.get('dias_remoto') is not None:
+                await db.execute("UPDATE usuarios SET dias_remoto=$1 WHERE dni=$2", norm_remoto(form.get('dias_remoto')), str(d1))
             return {"msg": f"Registro creado. Credencial provisoria (mostrar una sola vez): {temp_pw}"}
 
         elif action == "editar_user":
@@ -280,6 +282,9 @@ async def admin_actions(request: Request, action: str, adm: dict = Depends(requi
             # Horas extra por su cuenta (2.21.0): lo decide el administrador; si el formulario no lo trae queda como estaba.
             if form.get('extra_libre') is not None and adm['rol'] == 0:
                 await db.execute("UPDATE usuarios SET extra_libre=$1 WHERE dni=$2", 1 if str(form.get('extra_libre')) == '1' else 0, d_new)
+            # Dias fijos de home office (2.22.0): igual, solo el administrador.
+            if form.get('dias_remoto') is not None and adm['rol'] == 0:
+                await db.execute("UPDATE usuarios SET dias_remoto=$1 WHERE dni=$2", norm_remoto(form.get('dias_remoto')), d_new)
 
         elif action == "reset_pass":
             dni_target = form.get('d1').strip()
@@ -455,6 +460,11 @@ def norm_dias(v) -> str | None:
     return ",".join(sorted(set(partes)))
 
 
+def norm_remoto(v) -> str:
+    """Dias fijos de home office del formulario ('1,3'); vacio = ninguno. Lo que no es un dia se descarta."""
+    return ",".join(sorted({p.strip() for p in str(v).split(',')} & set("0123456")))
+
+
 def es_laborable(e: dict, curr) -> bool:
     return str(curr.weekday()) in (e.get('dias_laborables') or DIAS_LAB_DEFECTO).split(',')
 
@@ -527,7 +537,7 @@ async def calcular_asistencia(d_desde: str, d_hasta: str, suc: str = "", dni: st
         fran_map = {(r['dni'], r['fecha']): r['turno'] for r in await db.fetch("SELECT dni, fecha, turno FROM mediofrancos WHERE fecha BETWEEN $1 AND $2", d_desde, d_hasta)}
         fer_map = {r['fecha']: r['sucs_abren'] for r in await db.fetch("SELECT fecha, sucs_abren FROM feriados WHERE fecha BETWEEN $1 AND $2", d_desde, d_hasta)}
         convocados_set = {(r['dni'], r['fecha']) for r in await db.fetch("SELECT dni, fecha FROM feriados_convocados WHERE fecha BETWEEN $1 AND $2", d_desde, d_hasta)}
-        multidias_db = [dict(r) for r in await db.fetch("SELECT s.dni, s.concepto, s.fecha_ausencia, s.fecha_fin, ts.descuenta_dias, ts.horas_por_dia FROM solicitudes s JOIN tipos_solicitud ts ON s.concepto=ts.nombre WHERE ts.tipo='DIAS' AND s.estado='APROBADA'")]
+        multidias_db = [dict(r) for r in await db.fetch("SELECT s.dni, s.concepto, s.fecha_ausencia, s.fecha_fin, ts.descuenta_dias, ts.horas_por_dia FROM solicitudes s JOIN tipos_solicitud ts ON s.concepto=ts.nombre WHERE ts.tipo='DIAS' AND COALESCE(ts.remoto,0)=0 AND s.estado='APROBADA'")]
 
     def evaluar_dia(e, curr):
         # Una jornada de un empleado, con las reglas de la liquidacion. None: dia posterior a la baja (no se informa).
@@ -561,7 +571,7 @@ async def calcular_asistencia(d_desde: str, d_hasta: str, suc: str = "", dni: st
             if permiso_multidia['horas_por_dia'] > 0: d["horas"] = permiso_multidia['horas_por_dia']
         elif fich:
             d["trabajado"] = True
-            d["estado"] = "Trabajado (feriado)" if fer_abren is not None else "Trabajado"
+            d["estado"] = "Trabajado (feriado)" if fer_abren is not None else "Trabajado (home office)" if fich.get('remoto') else "Trabajado"
             franco = fran_map.get((e['dni'], f_str))
             d["franco"] = franco or ""
             if fich['tarde'] and not franco:

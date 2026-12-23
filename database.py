@@ -15,7 +15,7 @@ from jztech_core.passwords import hash_password, needs_rehash, verify_legacy_pas
 logger = logging.getLogger("jzpass")
 
 # Version instalada (una sola fuente). Se sube al publicar cada version en GitHub Releases (tag v<VERSION>).
-VERSION = "2.21.1"
+VERSION = "2.22.0"
 from slowapi import Limiter
 
 
@@ -242,6 +242,11 @@ async def init_db_schema(intentos: int = 15):
         await conn.execute("ALTER TABLE fichajes ADD COLUMN IF NOT EXISTS extra_por TEXT DEFAULT ''")
         # 2.21.0: quien hace horas extra por su cuenta (casilla del legajo). El resto solo suma con un pedido aceptado.
         await conn.execute("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS extra_libre INTEGER DEFAULT 0")
+        # Home office (2.22.0): dias fijos en el legajo ('1,3', weekday de Python), conceptos de solicitud marcados
+        # como home office y la marca en el fichaje hecho fuera del radio en un dia de home office.
+        await conn.execute("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS dias_remoto TEXT DEFAULT ''")
+        await conn.execute("ALTER TABLE tipos_solicitud ADD COLUMN IF NOT EXISTS remoto INTEGER DEFAULT 0")
+        await conn.execute("ALTER TABLE fichajes ADD COLUMN IF NOT EXISTS remoto INTEGER DEFAULT 0")
         await conn.execute("""CREATE TABLE IF NOT EXISTS pedidos_extra (id SERIAL PRIMARY KEY, dni TEXT, fecha TEXT, minutos INTEGER,
             motivo TEXT DEFAULT '', estado TEXT DEFAULT 'PENDIENTE', pedido_por TEXT, pedido_en TEXT, respondido_en TEXT DEFAULT '',
             UNIQUE (dni, fecha))""")
