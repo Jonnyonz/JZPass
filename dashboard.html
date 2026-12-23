@@ -366,6 +366,7 @@
                     <input type="date" id="fD" onchange="renderAsist()">
                     <input type="text" id="fA_n" placeholder="Buscar legajo o nombre" onkeyup="renderAsist()" style="flex:1; min-width:180px;">
                     <label class="chk"><input type="checkbox" id="fIncNoFichados" onchange="renderAsist()"> Incluir ausentes</label>
+                    <label class="chk" title="Muestra las jornadas con horas extra sin decidir, de cualquier día"><input type="checkbox" id="fExtraPend" onchange="renderAsist()"> Extra por aprobar</label>
                 </div>
                 <div class="toolbar" style="border-top:none;">
                     <span class="sec" style="font-size:12px; font-weight:600;">Reporte</span>
@@ -484,6 +485,8 @@
                     <div class="card">
                         <div class="cfg-row"><div class="l"><b>Jornada Mínima de Trabajo (Horas)</b><small>Por debajo de este valor la jornada se marca incompleta.</small></div><span class="unit"><input type="number" step="0.5" id="c_jornada"><span>horas</span></span></div>
                         <div class="cfg-row"><div class="l"><b>Tolerancia de Llegada Tarde (Minutos)</b><small>Minutos de gracia antes de registrar tardanza.</small></div><span class="unit"><input type="number" id="c_tol"><span>min</span></span></div>
+                        <div class="cfg-row"><div class="l"><b>Contar Horas Extra</b><small>El tiempo fichado antes de la hora de entrada, después de la de salida, o en un día no laborable o feriado queda pendiente hasta que se aprueba o rechaza en Asistencias. Solo lo aprobado va al reporte.</small></div><select id="c_h_extra" class="hidden"><option value="1">SÍ</option><option value="0">NO</option></select><button class="tg" id="tg-c_h_extra" onclick="toggleSel('c_h_extra')"><i></i></button></div>
+                        <div class="cfg-row"><div class="l"><b>Mínimo para Hora Extra (Minutos)</b><small>Menos que esto no cuenta. Si llega al mínimo, cuenta todo el tiempo desde la hora de salida (o hasta la de entrada).</small></div><span class="unit"><input type="number" id="c_extra_min" min="0"><span>min</span></span></div>
                         <div class="cfg-row"><div class="l"><b>Ingreso Automático en Franco Mañana</b><small>Hora de ingreso que se toma cuando el franco es de mañana.</small></div><span class="unit"><input type="time" id="c_fmanana"><span>hs</span></span></div>
                         <div class="cfg-row"><div class="l"><b>Salida Automática en Franco Tarde</b><small>Hora de salida que se toma cuando el franco es de tarde.</small></div><span class="unit"><input type="time" id="c_ftarde"><span>hs</span></span></div>
                     </div>
@@ -1030,6 +1033,8 @@
         let at = [];
         fuera.forEach(f => at.push({ ic: 'pin', cls: 'b-dg', t: `${esc(f.x.nombre)} fichó a ${Math.round(f.c.dist)} m de ${esc(f.x.sucursal)}`, d: `${f.c.f_in} · radio permitido ${dG.config.distancia_gps} m`, cta: 'Ver registro', go: `asistModoActual='registros'; ver('t-asist'); document.getElementById('fA_n').value='${esc(f.x.dni)}'; renderAsist()` }));
         sinAviso.forEach(a => at.push({ ic: 'alert', cls: 'b-dg', t: `${esc(a.u.nombre)} no fichó`, d: `${esc(a.u.sucursal)} · entra ${esc(a.u.hora_entrada)} · ${esc(a.razon).toLowerCase()}`, cta: 'Ver ficha', go: `empSel='${esc(a.u.dni)}'; ver('t-emp')` }));
+        let extraPend = dG.fichajes.filter(x => x.extra_estado === 'PENDIENTE');
+        if(extraPend.length) at.push({ ic: 'asist', cls: 'b-wn', t: `${extraPend.length} jornada${extraPend.length > 1 ? 's tienen' : ' tiene'} horas extra por aprobar`, d: [...new Set(extraPend.map(x => x.nombre))].slice(0, 4).join(', '), cta: 'Revisar', go: "asistModoActual='registros'; ver('t-asist'); document.getElementById('fExtraPend').checked=true; renderAsist()" });
         if(pend) at.push({ ic: 'solic', cls: 'b-wn', t: `${pend} solicitud${pend > 1 ? 'es esperan' : ' espera'} aprobación`, d: [...new Set(b.PENDIENTE.map(s => s.concepto))].slice(0, 4).join(', '), cta: 'Revisar', go: "solBandeja='PENDIENTE'; ver('t-solic')" });
         if(b.DOC_PENDIENTE.length) at.push({ ic: 'doc', cls: 'b-dg', t: `${b.DOC_PENDIENTE.length} permiso${b.DOC_PENDIENTE.length > 1 ? 's terminaron' : ' terminó'} sin la constancia de cierre`, d: [...new Set(b.DOC_PENDIENTE.map(s => s.nombre))].slice(0, 4).join(', '), cta: 'Ver', go: "solBandeja='DOC_PENDIENTE'; ver('t-solic')" });
         if(b.CADUCADAS.length) at.push({ ic: 'solic', cls: 'b-ne', t: `${b.CADUCADAS.length} solicitud${b.CADUCADAS.length > 1 ? 'es caducaron' : ' caducó'} sin respuesta`, d: 'Pendientes cuya fecha ya pasó', cta: 'Archivar', go: "solBandeja='CADUCADAS'; ver('t-solic')" });
@@ -1089,16 +1094,19 @@
         }).join('') || '<div class="card"><div class="vacio">No hay sucursales cargadas.</div></div>';
     }
 
+    const EXTRA_TXT = { PENDIENTE: 'por aprobar', APROBADA: 'aprobada', RECHAZADA: 'rechazada' };
     function renderAsist() {
-        let tN = v('fA_n').toLowerCase(), tS = v('fSuc_asist').toLowerCase(), d = v('fD');
-        let filtrados = dG.fichajes.filter(x => (!tN || x.nombre.toLowerCase().includes(tN) || x.dni.includes(tN)) && (!tS || x.sucursal.toLowerCase().includes(tS)) && (!d || x.fecha_hora.startsWith(d)));
+        let tN = v('fA_n').toLowerCase(), tS = v('fSuc_asist').toLowerCase(), pendExtra = document.getElementById('fExtraPend').checked, d = pendExtra ? '' : v('fD');
+        let filtrados = dG.fichajes.filter(x => (!tN || x.nombre.toLowerCase().includes(tN) || x.dni.includes(tN)) && (!tS || x.sucursal.toLowerCase().includes(tS)) && (!d || x.fecha_hora.startsWith(d)) && (!pendExtra || x.extra_estado === 'PENDIENTE'));
         let filas = filtrados.sort((a, b) => b.fecha_hora.localeCompare(a.fecha_hora)).map(x => {
             let c = calcFichaje(x);
             let estIn = c.franco ? `<small style="color:var(--okt)">A tiempo (franco)</small>` : c.tarde ? `<small style="color:var(--wnt)">Llegada tarde · ${c.minTarde} min</small>` : `<small style="color:var(--okt)">A tiempo</small>`;
             if(c.manual) estIn += `<br><small style="color:var(--act)">Corregido: ${esc(x.motivo_entrada)}</small>`;
             let sal = c.salida ? `<b class="mono">${esc(c.salida)}</b><br><small style="color:${c.salidaAuto ? 'var(--tm)' : c.anticipada ? 'var(--dgt)' : 'var(--okt)'}">${c.salidaAuto ? 'Cierre automático' : c.anticipada ? 'Salida anticipada' : 'A tiempo'}${x.salida_manual && x.motivo_salida && x.motivo_salida !== 'App JZ PASS' ? ' · ' + esc(x.motivo_salida) : ''}</small>` : `<b class="mono muted">—</b><br><small class="muted">En curso</small>`;
             let gps = c.fuera ? `<span class="badge b-dg" style="text-transform:none;">FUERA · ${Math.round(c.dist)} m</span>` : `<span class="badge b-ok" style="text-transform:none;">OK · ${Math.round(c.dist)} m</span>`;
+            if(x.minutos_extra) sal += `<br><small title="${esc(x.extra_por || '')}" style="color:${x.extra_estado === 'APROBADA' ? 'var(--okt)' : x.extra_estado === 'RECHAZADA' ? 'var(--tm)' : 'var(--wnt)'}">Extra ${minsToHM(x.minutos_extra)} h · ${EXTRA_TXT[x.extra_estado] || ''}</small>`;
             let acts = (!x.salida_manual ? `<button class="btn-link" onclick="abrirSalida(${x.id})">Forzar salida</button> ` : '') + `<button class="btn-link" onclick="abrirCorregirEntrada(${x.id}, '${c.f_in}')">Corregir</button>`;
+            if(x.minutos_extra) acts += '<br>' + (x.extra_estado !== 'APROBADA' ? `<button class="btn-link" onclick="accion('extra_estado', {d1: ${x.id}, d2: 'APROBADA'})">Aprobar extra</button>` : '') + (x.extra_estado !== 'RECHAZADA' ? ` <button class="btn-link" onclick="accion('extra_estado', {d1: ${x.id}, d2: 'RECHAZADA'})">Rechazar extra</button>` : '');
             return `<tr><td class="mono sec" style="font-size:12px;">${fmtFA(c.f_date)}</td><td><div style="display:flex; align-items:center; gap:10px;"><span class="av" style="width:26px; height:26px; font-size:10px;">${ini(x.nombre)}</span><span><b>${esc(x.nombre)}</b><br><small class="mono muted">${esc(x.dni)}</small></span></div></td><td class="sec">${esc(x.sucursal)}</td><td><b class="mono" style="color:${c.tarde ? 'var(--wnt)' : 'var(--tp)'}">${c.f_in}</b><br>${estIn}</td><td>${sal}</td><td class="mono sec">${c.total !== null ? minsToHM(c.total) : '—'}</td><td>${gps}</td><td style="white-space:nowrap;">${acts}</td></tr>`;
         });
         if(document.getElementById('fIncNoFichados').checked && d) {
@@ -1316,6 +1324,7 @@
         let mios = dG.fichajes.filter(x => x.dni === u.dni).sort((a, b) => b.fecha_hora.localeCompare(a.fecha_hora));
         let delMes = mios.filter(x => x.fecha_hora.startsWith(mes)).map(calcFichaje);
         let horas = delMes.reduce((s, c) => s + (c.total || 0), 0), tardes = delMes.filter(c => c.tarde).length, minTarde = delMes.reduce((s, c) => s + c.minTarde, 0), fuera = delMes.filter(c => c.fuera).length;
+        let extraMes = mios.filter(x => x.fecha_hora.startsWith(mes) && x.extra_estado === 'APROBADA').reduce((s, x) => s + (x.minutos_extra || 0), 0);
         let estado = (bloqueado ? '<span class="badge b-dg">Bloqueado</span>' : u.activo ? '<span class="badge b-ok">Activo</span>' : `<span class="badge b-ne">Inactivo${u.fecha_baja ? ' · baja ' + fmtFA(u.fecha_baja) : ''}</span>`)
             + (u.mfa ? ' <span class="badge b-in" title="Entra con clave y código de su celular">2 pasos</span>' : '');
         let dom = [u.calle, u.altura].filter(Boolean).join(' ') + (u.depto ? ' · ' + u.depto : '') + (u.cp ? ' · CP ' + u.cp : '');
@@ -1326,7 +1335,7 @@
             + (u.mfa && dG.rol === 0 ? `<button class="btn" title="Para quien perdió el celular y los códigos de recuperación" onclick="if(confirm('¿Quitar la verificación en dos pasos de ${esc(u.nombre)}? Va a entrar solo con su clave.')) accion('quitar_mfa',{d1:'${esc(u.dni)}'})">Quitar verificación en 2 pasos</button>` : '')
             + (u.activo ? `<button class="btn btn-dg" onclick="darDeBaja('${esc(u.dni)}')">Dar de baja</button>` : `<button class="btn" style="color:var(--okt);" onclick="reactivar('${esc(u.dni)}')">Reactivar</button>`);
         box.innerHTML = `<div class="ficha-h"><div class="who"><span class="av">${ini(u.nombre)}</span><div><div class="nm"><span>${esc(u.nombre)}</span>${estado}</div><small>${[rolTxt(u.rol), esc(u.sucursal)].filter(Boolean).join(' · ')} · Legajo <span class="mono">${esc(u.dni)}</span></small></div></div><div class="acts">${acts}</div></div>
-        <div class="ficha-b"><div class="stats"><div><span class="cap">Días de vacaciones</span><b>${u.dias_vacaciones ?? '—'}</b></div><div><span class="cap">Horas en el mes</span><b>${delMes.length ? minsToHM(horas) : '—'}</b></div><div><span class="cap">Llegadas tarde (mes)</span><b style="color:${tardes ? 'var(--wnt)' : 'var(--tp)'}">${tardes}${tardes ? ` <small style="font-weight:500;">· ${minsToHM(minTarde)} h</small>` : ''}</b></div><div><span class="cap">Fuera de radio (mes)</span><b style="color:${fuera ? 'var(--dgt)' : 'var(--tp)'}">${fuera}</b></div></div>
+        <div class="ficha-b"><div class="stats"><div><span class="cap">Días de vacaciones</span><b>${u.dias_vacaciones ?? '—'}</b></div><div><span class="cap">Horas en el mes</span><b>${delMes.length ? minsToHM(horas) : '—'}</b></div><div><span class="cap">Llegadas tarde (mes)</span><b style="color:${tardes ? 'var(--wnt)' : 'var(--tp)'}">${tardes}${tardes ? ` <small style="font-weight:500;">· ${minsToHM(minTarde)} h</small>` : ''}</b></div>${dG.config.horas_extra ? `<div><span class="cap">Horas extra aprobadas (mes)</span><b>${minsToHM(extraMes)}</b></div>` : ''}<div><span class="cap">Fuera de radio (mes)</span><b style="color:${fuera ? 'var(--dgt)' : 'var(--tp)'}">${fuera}</b></div></div>
         <div class="g2" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:22px;"><div><div class="cap" style="margin-bottom:6px;">Datos del legajo</div>${datos.map(([k, val]) => `<div class="kv"><span>${k}</span><b>${val}</b></div>`).join('')}<div style="display:flex; gap:8px; margin-top:14px;">${tieneArchivo(u.mapa) ? `<a class="lnk" href="/api/archivo/${esc(u.mapa)}" target="_blank">${svg('doc', 14)}Documento adjunto</a>` : ''}<button class="lnk" onclick="abrirHistorial('${esc(u.dni)}')">${svg('solic', 14)}Historial y documentos</button></div></div>
         <div><div class="cap" style="margin-bottom:6px;">Últimos fichajes</div>${mios.slice(0, 6).map(x => { let c = calcFichaje(x); return `<div class="fx"><span>${fmtF(c.f_date)}</span><b>${c.f_in} → ${c.salida || '…'}</b><span class="badge ${c.tarde ? 'b-wn' : c.fuera ? 'b-dg' : c.total === null ? 'b-in' : 'b-ok'}" style="font-family:var(--m);">${c.total === null ? 'en curso' : minsToHM(c.total)}</span></div>`; }).join('') || '<div class="muted" style="font-size:13px; padding:10px 0;">Sin fichajes registrados.</div>'}</div></div></div>`;
     }
@@ -1406,7 +1415,7 @@
         if(id === 'sub-api') cargarClaves();
     }
     function toggleSel(id) { let s = document.getElementById(id); s.value = s.value === '1' ? '0' : '1'; pintarToggles(); }
-    function pintarToggles() { ['c_gps_est', 'c_enc_aprueba', 'c_conf_vac'].forEach(id => document.getElementById('tg-' + id).classList.toggle('on', v(id) === '1')); }
+    function pintarToggles() { ['c_gps_est', 'c_enc_aprueba', 'c_conf_vac', 'c_h_extra'].forEach(id => document.getElementById('tg-' + id).classList.toggle('on', v(id) === '1')); }
     function renderConfig() {
         let c = dG.config; if(!c) return;
         document.getElementById('c_empresa').value = c.empresa_nombre || ''; document.getElementById('c_color').value = c.color_primario || '#2962ff';
@@ -1415,11 +1424,12 @@
         document.getElementById('c_fmanana').value = c.franco_manana_ingreso || "15:00"; document.getElementById('c_ftarde').value = c.franco_tarde_salida || "12:00";
         document.getElementById('c_vac_base').value = c.vacaciones_base || 14; document.getElementById('c_vac').value = c.vac_anticipo_dias; document.getElementById('c_enc_aprueba').value = c.encargados_aprueban || 0;
         document.getElementById('c_conf_vac').value = c.conformidad_vac || 0; document.getElementById('c_conf_txt').value = c.conformidad_vac_texto || '';
+        document.getElementById('c_h_extra').value = c.horas_extra || 0; document.getElementById('c_extra_min').value = c.extra_minimo_min ?? 30;
         document.getElementById('c_log').value = c.intentos_login; document.getElementById('c_pwpre').value = c.pw_prefijo || "Jz"; document.getElementById('c_pwsuf').value = c.pw_sufijo || "*";
         pintarToggles();
     }
     function ejecutarGuardarConfig() {
-        accion('guardar_config', { empresa: v('c_empresa'), color: v('c_color'), gps: v('c_gps'), tol: v('c_tol'), anti: v('c_anti'), vac_ant: v('c_vac'), intentos: v('c_log'), jornada: v('c_jornada'), f_manana: v('c_fmanana'), f_tarde: v('c_ftarde'), gps_est: v('c_gps_est'), enc_aprueba: v('c_enc_aprueba'), pw_pre: v('c_pwpre'), pw_suf: v('c_pwsuf'), vac_base: v('c_vac_base'), conf_vac: v('c_conf_vac'), conf_txt: v('c_conf_txt') });
+        accion('guardar_config', { empresa: v('c_empresa'), color: v('c_color'), gps: v('c_gps'), tol: v('c_tol'), anti: v('c_anti'), vac_ant: v('c_vac'), intentos: v('c_log'), jornada: v('c_jornada'), f_manana: v('c_fmanana'), f_tarde: v('c_ftarde'), gps_est: v('c_gps_est'), enc_aprueba: v('c_enc_aprueba'), pw_pre: v('c_pwpre'), pw_suf: v('c_pwsuf'), vac_base: v('c_vac_base'), conf_vac: v('c_conf_vac'), conf_txt: v('c_conf_txt'), h_extra: v('c_h_extra'), extra_min: v('c_extra_min') || 0 });
     }
     function renderConceptos() {
         document.getElementById('b-conceptos').innerHTML = dG.tipos_solicitud.map(t => `<div class="c"><div class="l1"><b>${esc(t.nombre)}</b><span class="badge b-ne">Por ${t.tipo === 'DIAS' ? 'días' : 'horas'}</span></div><div class="rg"><div><span>Exige certificado</span><b style="color:${t.requiere_foto === 1 ? 'var(--dgt)' : 'var(--ts)'}">${t.requiere_foto === 1 ? 'Obligatorio' : 'Opcional'}</b></div><div><span>Documentos</span><b>${t.requiere_cierre === 1 ? 'Dos (constancia al volver)' : 'Uno'}</b></div><div><span>Resta vacaciones</span><b style="color:${t.descuenta_dias === 1 ? 'var(--wnt)' : 'var(--ts)'}">${t.descuenta_dias === 1 ? 'Sí' : 'No'}</b></div><div><span>Carga horaria</span><b class="mono">${t.horas_por_dia} h / día</b></div></div><div class="ft"><button class="btn-link" onclick="abrirConcepto('${esc(t.nombre)}')">Editar</button><button class="btn-link dg ml" onclick="if(confirm('¿Eliminar el concepto ${esc(t.nombre)}?')) accion('borrar_concepto',{nombre:'${esc(t.nombre)}'})">Borrar</button></div></div>`).join('')

@@ -15,7 +15,7 @@ from jztech_core.passwords import hash_password, needs_rehash, verify_legacy_pas
 logger = logging.getLogger("jzpass")
 
 # Version instalada (una sola fuente). Se sube al publicar cada version en GitHub Releases (tag v<VERSION>).
-VERSION = "2.19.0"
+VERSION = "2.20.0"
 from slowapi import Limiter
 
 
@@ -105,6 +105,15 @@ def minutos_tarde(hora_real: str, hora_esperada: str) -> int:
     return max(0, h * 60 + m - he * 60 - me)
 
 
+def minutos_extra(entrada: str, salida: str, h_ent: str, h_sal: str, minimo: int, todo: bool = False) -> int:
+    """Minutos extra de una jornada ('HH:MM'): lo trabajado antes de la hora de entrada y despues de la de salida.
+    Cada tramo vale solo si llega al minimo, y entonces vale entero (desde la hora, no desde el minimo).
+    todo=True (dia no laborable o feriado): la jornada entera es extra."""
+    m = lambda s: int(s[:2]) * 60 + int(s[3:5])
+    tramos = [m(salida) - m(entrada)] if todo else [m(h_ent) - m(entrada), m(salida) - m(h_sal)]
+    return sum(t for t in tramos if t >= max(1, minimo))
+
+
 # Conformidad de vacaciones (2.19.0, opcional): texto inicial, editable en Ajustes del Sistema.
 CONFORMIDAD_TEXTO = ("Mediante el presente documento se estipula la conformidad del empleado [datos] que las fechas "
                      "correspondidas entre los días [día inicio] y [día fin] se hará el goce de "
@@ -178,7 +187,10 @@ async def init_db_schema(intentos: int = 15):
             "pw_sufijo": "TEXT DEFAULT '*'",
             # 2.19.0: conformidad de vacaciones firmada por el empleado. Apagada por defecto.
             "conformidad_vac": "INTEGER DEFAULT 0",
-            "conformidad_vac_texto": "TEXT"
+            "conformidad_vac_texto": "TEXT",
+            # 2.20.0: horas extra con aprobacion. Apagadas por defecto; minimo en minutos para que un tramo cuente.
+            "horas_extra": "INTEGER DEFAULT 0",
+            "extra_minimo_min": "INTEGER DEFAULT 30"
         }
         for col, tipo in nuevas_columnas.items():
             await conn.execute(f"ALTER TABLE configuracion ADD COLUMN IF NOT EXISTS {col} {tipo}")
@@ -224,6 +236,10 @@ async def init_db_schema(intentos: int = 15):
             try: mins = minutos_tarde((r['fecha_hora'] or '')[11:16], esperada)
             except ValueError: mins = 0   # hora mal cargada en un registro viejo: no frena el arranque
             await conn.execute("UPDATE fichajes SET minutos_tarde=$1 WHERE id=$2", mins, r['id'])
+        # 2.20.0: horas extra. Se calculan al registrar la salida y quedan PENDIENTE hasta que el panel las aprueba o rechaza.
+        await conn.execute("ALTER TABLE fichajes ADD COLUMN IF NOT EXISTS minutos_extra INTEGER DEFAULT 0")
+        await conn.execute("ALTER TABLE fichajes ADD COLUMN IF NOT EXISTS extra_estado TEXT DEFAULT ''")
+        await conn.execute("ALTER TABLE fichajes ADD COLUMN IF NOT EXISTS extra_por TEXT DEFAULT ''")
         # 2.19.0: conformidad de vacaciones: el texto tal como se firmo, cuando y desde que IP. '' = sin firmar.
         for col in ("conformidad_en", "conformidad_ip", "conformidad_texto"):
             await conn.execute(f"ALTER TABLE solicitudes ADD COLUMN IF NOT EXISTS {col} TEXT DEFAULT ''")

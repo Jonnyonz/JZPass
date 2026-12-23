@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, Response
 from jztech_core import sessions
 
 from database import (DB, VERSION, get_db, requiere_panel, hash_pw, gen_temp_pw, check_magic_bytes, sucursal_abre, logger,
-                      minutos_tarde, CONFORMIDAD_TEXTO)
+                      minutos_tarde, minutos_extra, CONFORMIDAD_TEXTO)
 
 
 class CSVInvalido(ValueError):
@@ -134,7 +134,10 @@ async def admin_actions(request: Request, action: str, adm: dict = Depends(requi
                 # El texto vacio vuelve al inicial.
                 conf_vac = int(form.get('conf_vac')) if form.get('conf_vac') is not None else None
                 conf_txt = (str(form.get('conf_txt')).strip()[:3000] or CONFORMIDAD_TEXTO) if form.get('conf_txt') is not None else None
-                await db.execute("UPDATE configuracion SET empresa_nombre=$1, color_primario=$2, distancia_gps=$3, tolerancia_tarde=$4, anti_rebote_min=$5, vac_anticipo_dias=$6, intentos_login=$7, jornada_minima_hs=$8, franco_manana_ingreso=$9, franco_tarde_salida=$10, gps_estricto=$11, encargados_aprueban=$12, pw_prefijo=$13, pw_sufijo=$14, vacaciones_base=$15, conformidad_vac=COALESCE($16::int, conformidad_vac), conformidad_vac_texto=COALESCE($17::text, conformidad_vac_texto) WHERE id=1", str(form.get('empresa')), str(form.get('color')), float(form.get('gps')), int(form.get('tol')), int(form.get('anti')), int(form.get('vac_ant')), int(form.get('intentos')), float(form.get('jornada')), str(form.get('f_manana')), str(form.get('f_tarde')), int(form.get('gps_est')), int(form.get('enc_aprueba')), str(form.get('pw_pre')), str(form.get('pw_suf')), int(form.get('vac_base')), conf_vac, conf_txt)
+                # Horas extra (2.20.0): igual, si el formulario no las trae quedan como estaban.
+                h_extra = int(form.get('h_extra')) if form.get('h_extra') is not None else None
+                extra_min = max(0, int(form.get('extra_min'))) if form.get('extra_min') is not None else None
+                await db.execute("UPDATE configuracion SET empresa_nombre=$1, color_primario=$2, distancia_gps=$3, tolerancia_tarde=$4, anti_rebote_min=$5, vac_anticipo_dias=$6, intentos_login=$7, jornada_minima_hs=$8, franco_manana_ingreso=$9, franco_tarde_salida=$10, gps_estricto=$11, encargados_aprueban=$12, pw_prefijo=$13, pw_sufijo=$14, vacaciones_base=$15, conformidad_vac=COALESCE($16::int, conformidad_vac), conformidad_vac_texto=COALESCE($17::text, conformidad_vac_texto), horas_extra=COALESCE($18::int, horas_extra), extra_minimo_min=COALESCE($19::int, extra_minimo_min) WHERE id=1", str(form.get('empresa')), str(form.get('color')), float(form.get('gps')), int(form.get('tol')), int(form.get('anti')), int(form.get('vac_ant')), int(form.get('intentos')), float(form.get('jornada')), str(form.get('f_manana')), str(form.get('f_tarde')), int(form.get('gps_est')), int(form.get('enc_aprueba')), str(form.get('pw_pre')), str(form.get('pw_suf')), int(form.get('vac_base')), conf_vac, conf_txt, h_extra, extra_min)
 
             elif action == "guardar_logo":
                 logo = form.get("logo")
@@ -308,6 +311,17 @@ async def admin_actions(request: Request, action: str, adm: dict = Depends(requi
                 if not tgt or tgt['sucursal'] != adm['sucursal']: return JSONResponse(status_code=403, content={"msg": "Empleado fuera de jurisdicción."})
 
             await db.execute("UPDATE fichajes SET salida_manual=$1, motivo_salida=$2 WHERE id=$3", str(d2), str(form.get('d3')), fich_id)
+            await recalcular_extra(db, fich_id)
+
+        elif action == "extra_estado":
+            # Aprobar o rechazar las horas extra de una jornada (2.20.0). El encargado, solo las de su sucursal y nunca las propias.
+            fich_id, estado = int(form.get('d1')), str(form.get('d2'))
+            if estado not in ('APROBADA', 'RECHAZADA'): return JSONResponse(status_code=400, content={"msg": "Estado inválido."})
+            fich = await db.fetchrow("SELECT f.dni, f.minutos_extra, u.sucursal FROM fichajes f JOIN usuarios u ON u.dni=f.dni WHERE f.id=$1", fich_id)
+            if not fich or not fich['minutos_extra']: return JSONResponse(status_code=404, content={"msg": "Esa jornada no tiene horas extra."})
+            if adm['rol'] == 1 and (fich['sucursal'] != adm['sucursal'] or fich['dni'] == adm['dni']):
+                return JSONResponse(status_code=403, content={"msg": "No podés decidir estas horas extra."})
+            await db.execute("UPDATE fichajes SET extra_estado=$1, extra_por=$2 WHERE id=$3", estado, f"{adm['nombre']} · {datetime.now().strftime('%Y-%m-%d %H:%M')}", fich_id)
 
         elif action == "corregir_entrada":
             fich_id = int(form.get('d1'))
@@ -342,6 +356,7 @@ async def admin_actions(request: Request, action: str, adm: dict = Depends(requi
 
             mins_tarde = minutos_tarde(nueva_hora, h_ent_str) if tarde else 0
             await db.execute("UPDATE fichajes SET fecha_hora=$1, tarde=$2, motivo_entrada=$3, minutos_tarde=$5 WHERE id=$4", nueva_fecha_hora, tarde, justificante.strip(), fich_id, mins_tarde)
+            await recalcular_extra(db, fich_id)
 
         elif action == "asignar_franco":
             d1_raw = form.get('d1')
@@ -404,6 +419,25 @@ def es_laborable(e: dict, curr) -> bool:
     return str(curr.weekday()) in (e.get('dias_laborables') or DIAS_LAB_DEFECTO).split(',')
 
 
+async def recalcular_extra(db, fich_id: int) -> int:
+    """Calcula y guarda los minutos extra de un fichaje que ya tiene salida (2.20.0). Lo llaman el fichaje de salida,
+    la salida forzada y la correccion de entrada. Si la cuenta cambia, vuelve a quedar pendiente de aprobacion.
+    Usa el horario del legajo de ese momento: lo guardado no se mueve si despues cambia el horario."""
+    cfg = await db.fetchrow("SELECT horas_extra, extra_minimo_min, franco_manana_ingreso, franco_tarde_salida FROM configuracion WHERE id=1")
+    f = await db.fetchrow("SELECT f.dni, f.fecha_hora, f.salida_manual, f.minutos_extra, u.hora_entrada, u.hora_salida, u.dias_laborables FROM fichajes f JOIN usuarios u ON u.dni=f.dni WHERE f.id=$1", fich_id)
+    if not cfg or not cfg['horas_extra'] or not f or not f['salida_manual']: return 0
+    fecha = f['fecha_hora'][:10]
+    franco = await db.fetchval("SELECT turno FROM mediofrancos WHERE dni=$1 AND fecha=$2", f['dni'], fecha)
+    h_ent = cfg['franco_manana_ingreso'] if franco == 'MAÑANA' else f['hora_entrada']
+    h_sal = cfg['franco_tarde_salida'] if franco == 'TARDE' else f['hora_salida']
+    todo = bool(await db.fetchval("SELECT 1 FROM feriados WHERE fecha=$1", fecha)) or not es_laborable(dict(f), datetime.strptime(fecha, "%Y-%m-%d"))
+    try: mins = minutos_extra(f['fecha_hora'][11:16], f['salida_manual'], h_ent or '09:00', h_sal or '18:00', cfg['extra_minimo_min'] or 0, todo)
+    except ValueError: mins = 0   # horario mal cargado en el legajo: no frena el fichaje
+    if mins != (f['minutos_extra'] or 0):
+        await db.execute("UPDATE fichajes SET minutos_extra=$1, extra_estado=$2, extra_por='' WHERE id=$3", mins, 'PENDIENTE' if mins else '', fich_id)
+    return mins
+
+
 async def calcular_asistencia(d_desde: str, d_hasta: str, suc: str = "", dni: str = "") -> list[dict]:
     """Empleados del rango con sus jornadas evaluadas con las reglas de la liquidacion. La usan el CSV del panel
     y la API v1. Inactivos: solo si su fecha de baja cae en el rango, y hasta esa fecha."""
@@ -447,7 +481,7 @@ async def calcular_asistencia(d_desde: str, d_hasta: str, suc: str = "", dni: st
         if e['activo'] == 0 and e['fecha_baja'] and f_str > e['fecha_baja']:
             return None
         d = {"fecha": f_str, "estado": "", "ingreso": "", "salida": "", "salida_estimada": False, "horas": 0,
-             "tarde": False, "minutos_tarde": 0, "falta": False, "vacacion": False, "trabajado": False, "franco": "", "motivo_entrada": "", "motivo_salida": ""}
+             "tarde": False, "minutos_tarde": 0, "minutos_extra": 0, "extra_estado": "", "falta": False, "vacacion": False, "trabajado": False, "franco": "", "motivo_entrada": "", "motivo_salida": ""}
         fer_abren = fer_map.get(f_str)
         es_feriado_abierto = fer_abren is not None and sucursal_abre(fer_abren, e['sucursal'])
         permiso_multidia = next((v for v in multidias_db if v['dni'] == e['dni'] and v['fecha_ausencia'] <= f_str <= v['fecha_fin']), None)
@@ -457,6 +491,9 @@ async def calcular_asistencia(d_desde: str, d_hasta: str, suc: str = "", dni: st
             d["salida"] = fich['salida_manual'] or ""
             d["motivo_entrada"] = fich.get('motivo_entrada') or ""
             d["motivo_salida"] = fich.get('motivo_salida') or ""
+            # Horas extra: los minutos son los detectados; solo las APROBADA suman en el resumen.
+            d["minutos_extra"] = int(fich.get('minutos_extra') or 0)
+            d["extra_estado"] = fich.get('extra_estado') or ""
 
         laborable = es_laborable(e, curr)
         if curr.weekday() == 6 and not laborable:
@@ -512,15 +549,19 @@ async def calcular_asistencia(d_desde: str, d_hasta: str, suc: str = "", dni: st
 
 def resumen_asistencia(emp: dict) -> dict:
     """Totales de un empleado a partir de sus jornadas (la fila del reporte resumido)."""
-    r = {"dias_trabajados": 0, "llegadas_tarde": 0, "minutos_tarde": 0, "faltas": 0, "fechas_faltas": [], "horas": 0, "dias_vacaciones": 0}   # 0 entero: sin horas el CSV dice 0, no 0.0
+    r = {"dias_trabajados": 0, "llegadas_tarde": 0, "minutos_tarde": 0, "faltas": 0, "fechas_faltas": [], "horas": 0, "dias_vacaciones": 0, "minutos_extra": 0}   # 0 entero: sin horas el CSV dice 0, no 0.0
     for d in emp["jornadas"]:
         r["horas"] += d["horas"]
         if d["trabajado"]: r["dias_trabajados"] += 1
         if d["tarde"]: r["llegadas_tarde"] += 1; r["minutos_tarde"] += d.get("minutos_tarde", 0)
         if d["vacacion"]: r["dias_vacaciones"] += 1
+        if d.get("extra_estado") == "APROBADA": r["minutos_extra"] += d.get("minutos_extra", 0)
         if d["falta"]: r["faltas"] += 1; r["fechas_faltas"].append(d["fecha"])
     r["horas"] = round(r["horas"], 2)
     return r
+
+
+EXTRA_ESTADOS = {"PENDIENTE": "Pendiente", "APROBADA": "Aprobada", "RECHAZADA": "Rechazada"}
 
 
 def csv_asistencia(empleados: list[dict], tipo: str) -> str:
@@ -530,20 +571,20 @@ def csv_asistencia(empleados: list[dict], tipo: str) -> str:
     def scsv(v): return "'" + str(v) if str(v).startswith(('=','+','-','@')) else str(v)
 
     if tipo == "detallado":
-        writer.writerow(['DNI', 'Nombre', 'Sucursal', 'Fecha', 'Día', 'Estado', 'Ingreso', 'Salida', 'Salida estimada', 'Horas', 'Llegada Tarde', 'Minutos Tarde', 'Medio Franco', 'Motivo Ingreso', 'Motivo Salida'])
+        writer.writerow(['DNI', 'Nombre', 'Sucursal', 'Fecha', 'Día', 'Estado', 'Ingreso', 'Salida', 'Salida estimada', 'Horas', 'Llegada Tarde', 'Minutos Tarde', 'Medio Franco', 'Motivo Ingreso', 'Motivo Salida', 'Minutos Extra', 'Horas Extra'])
         for e in empleados:
             for d in e["jornadas"]:
                 dia = DIAS_SEMANA[datetime.strptime(d["fecha"], "%Y-%m-%d").weekday()]
                 writer.writerow([scsv(e['dni']), scsv(e['nombre']), scsv(e['sucursal']), d["fecha"], dia, scsv(d["estado"]), d["ingreso"], d["salida"],
                                  "Sí" if d["salida_estimada"] else "", round(d["horas"], 2) if d["horas"] else "", "Sí" if d["tarde"] else "", d.get("minutos_tarde", 0) if d["tarde"] else "", d["franco"],
-                                 scsv(d["motivo_entrada"]), scsv(d["motivo_salida"])])
+                                 scsv(d["motivo_entrada"]), scsv(d["motivo_salida"]), d.get("minutos_extra") or "", EXTRA_ESTADOS.get(d.get("extra_estado"), "")])
     else:
-        writer.writerow(['DNI', 'Nombre', 'Sucursal', 'Días Trabajados', 'Llegadas Tarde', 'Minutos Tarde', 'Tiempo Tarde (h:mm)', 'Cantidad Faltas Totales', 'Fechas de Faltas', 'Horas Totales', 'Días Vacaciones Tomados'])
+        writer.writerow(['DNI', 'Nombre', 'Sucursal', 'Días Trabajados', 'Llegadas Tarde', 'Minutos Tarde', 'Tiempo Tarde (h:mm)', 'Cantidad Faltas Totales', 'Fechas de Faltas', 'Horas Totales', 'Días Vacaciones Tomados', 'Minutos Extra Aprobados', 'Horas Extra Aprobadas (h:mm)'])
         for e in empleados:
             r = resumen_asistencia(e)
             faltas_str = " | ".join(r["fechas_faltas"]) if r["fechas_faltas"] else "-"
-            mt = r["minutos_tarde"]
-            writer.writerow([scsv(e['dni']), scsv(e['nombre']), scsv(e['sucursal']), r["dias_trabajados"], r["llegadas_tarde"], mt, f"{mt // 60}:{mt % 60:02d}", r["faltas"], scsv(faltas_str), r["horas"], r["dias_vacaciones"]])
+            mt, mx = r["minutos_tarde"], r["minutos_extra"]
+            writer.writerow([scsv(e['dni']), scsv(e['nombre']), scsv(e['sucursal']), r["dias_trabajados"], r["llegadas_tarde"], mt, f"{mt // 60}:{mt % 60:02d}", r["faltas"], scsv(faltas_str), r["horas"], r["dias_vacaciones"], mx, f"{mx // 60}:{mx % 60:02d}"])
     return output.getvalue()
 
 

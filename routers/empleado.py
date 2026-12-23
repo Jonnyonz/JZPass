@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Form, Request, UploadFile, File
 from fastapi.responses import HTMLResponse, JSONResponse
 from jztech_core import sessions
 
+from routers.admin import recalcular_extra
 from database import (get_db, requiere_sesion, check_magic_bytes, limiter, sucursal_abre, solicitud_terminada,
                       get_real_ip, minutos_tarde, texto_conformidad)
 
@@ -107,7 +108,9 @@ async def fichar(request: Request, lat: float = Form(...), lon: float = Form(...
 
             motivo_sal = f"App JZ PASS [GPS {int(dist)}m]" if is_fuera_rango else "App JZ PASS"
             await db.execute("UPDATE fichajes SET salida_manual=$1, motivo_salida=$2 WHERE id=$3", datetime.now().strftime("%H:%M"), motivo_sal, ult_hoy['id'])
-            return {"msg": f"Salida registrada con éxito ({int(dist)}m)"}
+            extra = await recalcular_extra(db, ult_hoy['id'])
+            aviso = f" Quedaron {extra // 60}:{extra % 60:02d} h extra para aprobar." if extra else ""
+            return {"msg": f"Salida registrada con éxito ({int(dist)}m).{aviso}"}
         else:
             if es_feriado_abierto: h_ent = datetime.strptime(suc['hora_apertura_feriado'], "%H:%M")
             else:

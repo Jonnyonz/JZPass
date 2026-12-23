@@ -43,7 +43,7 @@
     <h2>1. Qué datos se tratan</h2>
     <ul>
         <li><strong>Legajo:</strong> DNI (es también el usuario de ingreso), nombre, rol, sucursal, horario, días de vacaciones, domicilio, correo, teléfono y, si la administración lo carga, un documento adjunto al legajo (por ejemplo una copia del DNI). La contraseña nunca se guarda: se guarda solo su resumen protegido con Argon2id. Si la persona activa la verificación en dos pasos, también se guarda la clave secreta que comparte con su app de autenticación y el resumen de sus códigos de recuperación; se borran al desactivarla.</li>
-        <li><strong>Fichajes:</strong> fecha y hora de cada entrada y salida, y las correcciones que haga la administración, con su motivo.</li>
+        <li><strong>Fichajes:</strong> fecha y hora de cada entrada y salida, y las correcciones que haga la administración, con su motivo. Si la empresa cuenta horas extra, se guardan los minutos de más de cada jornada, si fueron aprobados o rechazados, y quién lo decidió y cuándo.</li>
         <li><strong>Ubicación:</strong> ver el punto 2.</li>
         <li><strong>Solicitudes</strong> de licencias, permisos y vacaciones: concepto, motivo, fechas, estado y los archivos que se adjunten (PDF, JPG o PNG de hasta 5 MB), por ejemplo un certificado médico. Si la empresa pide la conformidad de las vacaciones y la persona la firma en la app, se guarda el texto firmado, cuándo y desde qué dirección IP.</li>
         <li><strong>Anuncios:</strong> cuándo vio cada persona un anuncio y, si firmó el acuse, cuándo y desde qué dirección IP.</li>

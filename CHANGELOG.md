@@ -2,6 +2,41 @@
 
 Cambios de JZPass, del más nuevo al más viejo. Cada entrada corresponde a un push a `main`.
 
+## 2.20.0 — 2026-12-23
+
+Tag `v2.20.0`.
+
+### Nuevo
+- **Horas extra con aprobación, opcionales y apagadas.** Se activan en **Ajustes del Sistema > Contar Horas Extra**,
+  con un **mínimo en minutos** (30 por defecto). Con la opción activa, cuando se registra la salida el sistema mira
+  la jornada contra el horario del legajo:
+  - cuenta el tiempo fichado **después de la hora de salida** y **antes de la hora de entrada**. Cada tramo vale
+    solo si llega al mínimo, y entonces vale entero: con salida 18:00 y mínimo 30, quien ficha 18:20 no suma nada y
+    quien ficha 19:20 suma 1:20. Los dos tramos no se juntan para llegar al mínimo;
+  - en un **día no laborable del legajo o en un feriado**, la jornada entera es extra;
+  - con medio franco se usa el horario del franco (ingreso de franco mañana, salida de franco tarde).
+
+  Lo detectado queda **por aprobar**. En **Asistencias > Registros** cada jornada muestra *Extra 1:20 h · por
+  aprobar* con **Aprobar extra** y **Rechazar extra**; el filtro **Extra por aprobar** junta las pendientes de
+  cualquier día y el Inicio avisa cuántas hay. Aprueba el administrador, o el encargado para su sucursal (nunca las
+  propias). Queda guardado quién decidió y cuándo. Si después se fuerza otra salida o se corrige la entrada y la
+  cuenta cambia, vuelve a quedar por aprobar.
+  - **Solo se cuenta al registrar la salida** (desde la app o forzada desde el panel). Una jornada sin salida
+    fichada sigue cerrando con la salida estimada y no genera horas extra.
+  - **Reportes:** el resumido suma al final `Minutos Extra Aprobados` y `Horas Extra Aprobadas (h:mm)`; el detallado
+    suma al final `Minutos Extra` (lo detectado) y `Horas Extra` (Pendiente, Aprobada o Rechazada). Van **al final**:
+    las columnas que ya existían no se corren. `Horas Totales` sigue siendo todo el tiempo fichado.
+  - **API `/api/v1/reportes/asistencia`:** el resumen trae `minutos_extra` (aprobados) y cada jornada `minutos_extra`
+    y `extra_estado`.
+  - **Ficha del empleado:** horas extra aprobadas del mes. **App:** al fichar la salida avisa si quedaron horas para
+    aprobar.
+  - No separa 50 % y 100 %: el reporte da el total con su fecha y la liquidación la hace quien liquida.
+  - Las jornadas anteriores a activar la opción no se recalculan.
+
+### Base de datos
+- `configuracion.horas_extra` (0) y `extra_minimo_min` (30); `fichajes.minutos_extra`, `extra_estado` y `extra_por`.
+  Se crean solas al arrancar.
+
 ## 2.19.0 — 2026-12-23
 
 Tag `v2.19.0`.

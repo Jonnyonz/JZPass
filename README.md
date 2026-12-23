@@ -132,7 +132,7 @@ La app crea el esquema sola al arrancar (y agrega columnas nuevas si faltan):
 |---|---|
 | `usuarios` | Personal (clave: `dni`): rol, sucursal, horario, saldo de vacaciones, hash de clave, bloqueo, datos de contacto, estado activo/inactivo y fecha de baja |
 | `sucursales` | Nombre, coordenadas (para el GPS), horarios (incluidos los de feriado) y `activa` (una sucursal que cerró se desactiva: conserva fichajes y reportes; solo se borra si no tiene empleados ni fichajes) |
-| `fichajes` | Entradas y salidas con ubicación, distancia a la sucursal, llegada tarde y minutos de tardanza |
+| `fichajes` | Entradas y salidas con ubicación, distancia a la sucursal, llegada tarde, minutos de tardanza y horas extra con su estado |
 | `solicitudes`, `tipos_solicitud` | Solicitudes del personal (con la conformidad de vacaciones firmada, si se usa) y los conceptos que las definen |
 | `mediofrancos`, `feriados`, `feriados_convocados` | Medio francos, feriados (`sucs_abren`: `TODAS`, `NINGUNA` o nombres separados por coma) y personal convocado |
 | `configuracion` | Una sola fila (`id=1`) con los parámetros del sistema |
@@ -324,6 +324,8 @@ Docker, 8020 sin Docker); el HTTPS lo pone el proxy del servidor, que recibe el 
 | Aviso previo de vacaciones (días) | 14 | Anticipación mínima para pedir vacaciones. |
 | Intentos de login | 5 | Intentos fallidos antes de bloquear la cuenta 15 minutos. |
 | Encargados aprueban | no | Si los encargados pueden aprobar solicitudes de su sucursal. |
+| Contar horas extra | no | Al registrar la salida, el tiempo fichado antes de la hora de entrada, después de la de salida, o en un día no laborable o feriado queda por aprobar en Asistencias. Solo lo aprobado va al reporte. Aprueba el administrador, o el encargado para su sucursal. |
+| Mínimo para hora extra (min) | 30 | Un tramo cuenta solo si llega a este mínimo, y entonces cuenta entero. |
 | Conformidad de vacaciones | no | Al aprobar vacaciones, el empleado firma en la app (con su DNI) un texto de conformidad; queda con fecha, hora e IP y se imprime desde la solicitud. El texto se edita ahí mismo: `[datos]`, `[día inicio]`, `[día fin]` y `[total de días de vacaciones]` se completan solos. |
 
 ### Importar personal por CSV
@@ -344,9 +346,9 @@ sin clave responde 401 con `WWW-Authenticate: Bearer`, igual que Flex y Tracker3
 
 - `GET /api/v1/reportes/asistencia?desde=AAAA-MM-DD&hasta=AAAA-MM-DD&sucursal=&dni=&tipo=resumido|detallado&formato=json|csv`:
   el mismo reporte del panel (incluye a los dados de baja cuyo último día cae en el rango; máximo un año).
-  `resumido` devuelve por empleado días trabajados, llegadas tarde, minutos de tardanza, faltas con sus fechas,
+  `resumido` devuelve por empleado días trabajados, llegadas tarde, minutos de tardanza, minutos extra aprobados, faltas con sus fechas,
   horas y vacaciones; `detallado` devuelve las jornadas (fecha, día, estado, ingreso, salida, horas, tarde,
-  minutos de tardanza, medio franco, motivos).
+  minutos de tardanza, medio franco, motivos, minutos extra y su estado).
   `formato=csv` baja el mismo archivo `;` que el botón del panel.
 - `GET /api/v1/empleados?sucursal=&activos=true`: personal sin datos de contacto ni claves (`activos=false` suma
   los dados de baja con su fecha).
