@@ -15,7 +15,7 @@ from jztech_core.passwords import hash_password, needs_rehash, verify_legacy_pas
 logger = logging.getLogger("jzpass")
 
 # Version instalada (una sola fuente). Se sube al publicar cada version en GitHub Releases (tag v<VERSION>).
-VERSION = "2.18.0"
+VERSION = "2.19.0"
 from slowapi import Limiter
 
 
@@ -97,6 +97,32 @@ def solicitud_terminada(sol, ahora=None) -> bool:
     return (sol.get('fecha_fin') or sol['fecha_ausencia']) < ahora.strftime("%Y-%m-%d")
 
 
+def minutos_tarde(hora_real: str, hora_esperada: str) -> int:
+    """Minutos de demora entre la hora de entrada esperada y la real ('HH:MM'). Se cuentan desde la hora esperada,
+    no desde el fin de la tolerancia: la tolerancia decide SI es tardanza, no cuanto. 0 si llego antes."""
+    h, m = (int(p) for p in hora_real[:5].split(':'))
+    he, me = (int(p) for p in hora_esperada[:5].split(':'))
+    return max(0, h * 60 + m - he * 60 - me)
+
+
+# Conformidad de vacaciones (2.19.0, opcional): texto inicial, editable en Ajustes del Sistema.
+CONFORMIDAD_TEXTO = ("Mediante el presente documento se estipula la conformidad del empleado [datos] que las fechas "
+                     "correspondidas entre los días [día inicio] y [día fin] se hará el goce de "
+                     "[total de días de vacaciones] días de vacaciones.\nAl firmar este documento dejo en claro que no "
+                     "se podrá modificar en ningún sentido ni las fechas, ni los días de vacaciones")
+
+
+def texto_conformidad(plantilla, nombre, dni, inicio, fin) -> str:
+    """El parrafo de conformidad con los datos de una solicitud de vacaciones. inicio y fin: 'AAAA-MM-DD'."""
+    from datetime import datetime
+    d1, d2 = datetime.strptime(inicio, "%Y-%m-%d"), datetime.strptime(fin or inicio, "%Y-%m-%d")
+    texto = plantilla or CONFORMIDAD_TEXTO
+    for marca, valor in (("[datos]", f"{nombre}, DNI {dni}"), ("[día inicio]", d1.strftime("%d/%m/%Y")),
+                         ("[día fin]", d2.strftime("%d/%m/%Y")), ("[total de días de vacaciones]", str((d2 - d1).days + 1))):
+        texto = texto.replace(marca, valor)
+    return texto
+
+
 # === CONEXION A LA BASE ===
 class DB:
     pool = None
@@ -149,10 +175,14 @@ async def init_db_schema(intentos: int = 15):
             "gps_estricto": "INTEGER DEFAULT 1",
             "encargados_aprueban": "INTEGER DEFAULT 0",
             "pw_prefijo": "TEXT DEFAULT 'Jz'",
-            "pw_sufijo": "TEXT DEFAULT '*'"
+            "pw_sufijo": "TEXT DEFAULT '*'",
+            # 2.19.0: conformidad de vacaciones firmada por el empleado. Apagada por defecto.
+            "conformidad_vac": "INTEGER DEFAULT 0",
+            "conformidad_vac_texto": "TEXT"
         }
         for col, tipo in nuevas_columnas.items():
             await conn.execute(f"ALTER TABLE configuracion ADD COLUMN IF NOT EXISTS {col} {tipo}")
+        await conn.execute("UPDATE configuracion SET conformidad_vac_texto=$1 WHERE id=1 AND conformidad_vac_texto IS NULL", CONFORMIDAD_TEXTO)
 
         await conn.execute('''CREATE TABLE IF NOT EXISTS tipos_solicitud (nombre TEXT PRIMARY KEY, tipo TEXT, requiere_foto INTEGER, descuenta_dias INTEGER, horas_por_dia REAL)''')
         await conn.execute("INSERT INTO tipos_solicitud VALUES ('TRAMITE', 'HORAS', 0, 0, 0) ON CONFLICT (nombre) DO NOTHING")
@@ -186,6 +216,17 @@ async def init_db_schema(intentos: int = 15):
         await conn.execute("ALTER TABLE solicitudes ADD COLUMN IF NOT EXISTS archivo_cierre TEXT DEFAULT ''")
         # 2.13.0: sucursales que cierran se desactivan (se conservan fichajes, reportes e historial).
         await conn.execute("ALTER TABLE sucursales ADD COLUMN IF NOT EXISTS activa INTEGER DEFAULT 1")
+        # 2.19.0: minutos de tardanza guardados al fichar (antes solo el si/no). Los fichajes tarde anteriores se
+        # completan una sola vez con el horario actual del empleado (o la apertura de feriado de su sucursal).
+        await conn.execute("ALTER TABLE fichajes ADD COLUMN IF NOT EXISTS minutos_tarde INTEGER")
+        for r in await conn.fetch("SELECT f.id, f.fecha_hora, f.sucursal, u.hora_entrada, s.hora_apertura_feriado, fe.sucs_abren FROM fichajes f LEFT JOIN usuarios u ON u.dni=f.dni LEFT JOIN sucursales s ON s.nombre=f.sucursal LEFT JOIN feriados fe ON fe.fecha=substr(f.fecha_hora,1,10) WHERE f.tarde=1 AND f.minutos_tarde IS NULL"):
+            esperada = r['hora_apertura_feriado'] if sucursal_abre(r['sucs_abren'], r['sucursal']) and r['hora_apertura_feriado'] else (r['hora_entrada'] or '09:00')
+            try: mins = minutos_tarde((r['fecha_hora'] or '')[11:16], esperada)
+            except ValueError: mins = 0   # hora mal cargada en un registro viejo: no frena el arranque
+            await conn.execute("UPDATE fichajes SET minutos_tarde=$1 WHERE id=$2", mins, r['id'])
+        # 2.19.0: conformidad de vacaciones: el texto tal como se firmo, cuando y desde que IP. '' = sin firmar.
+        for col in ("conformidad_en", "conformidad_ip", "conformidad_texto"):
+            await conn.execute(f"ALTER TABLE solicitudes ADD COLUMN IF NOT EXISTS {col} TEXT DEFAULT ''")
 
         # Anuncios generales: los destinatarios se fijan al publicar (usuarios activos en ese momento),
         # asi el reporte de vistos/firmados no cambia con altas o bajas posteriores.

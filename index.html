@@ -288,7 +288,7 @@
     <div id="h-firma" class="sheet-wrap hidden" onclick="if(event.target===this) cerrarHoja('h-firma')">
         <div class="sheet">
             <div class="handle"></div>
-            <div class="sheet-h"><span>Firmar recibido</span><button onclick="cerrarHoja('h-firma')" aria-label="Cerrar"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button></div>
+            <div class="sheet-h"><span id="fa-h">Firmar recibido</span><button onclick="cerrarHoja('h-firma')" aria-label="Cerrar"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button></div>
             <p class="legal" style="margin:0" id="fa-titulo"></p>
             <div class="fg"><label class="lbl">Tu DNI, para dejar constancia</label><input id="fa-dni" class="mono" inputmode="numeric" autocomplete="off"></div>
             <div id="fa-msg" class="msg"></div>
@@ -313,7 +313,7 @@
 <script>
     // Estado: todo sale de los endpoints actuales (/api/empleado/datos, /api/fichar, /api/solicitud/*, /api/anuncios/*,
     // y para el encargado /api/datos_panel + /api/admin/estado_solicitud). Nada se asume: lo que la API no devuelve no se muestra.
-    let csrf = "", D = null, tab = 'inicio', calDate = new Date(), anuncios = [], pendientes = [], conceptoSel = null, anuncioAFirmar = null;
+    let csrf = "", D = null, tab = 'inicio', calDate = new Date(), anuncios = [], pendientes = [], conceptoSel = null, anuncioAFirmar = null, confAFirmar = null;
     let gpsTexto = '—', fMsg = '', fMsgColor = 'var(--ts)', ficharEnCurso = false;
     let dniLocal = localStorage.getItem('jzpass_dni') || '';
     const MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
@@ -349,6 +349,7 @@
     function terminada(s) { const hoy = hoyISO(), hm = new Date().toTimeString().slice(0, 5); return s.hora_fin ? (s.fecha_ausencia + ' ' + s.hora_fin) < (hoy + ' ' + hm) : (s.fecha_fin || s.fecha_ausencia) < hoy; }
     function faltaCierre(s) { return tipoDe(s.concepto).requiere_cierre === 1 && s.estado === 'APROBADA' && !tieneA(s.archivo_cierre) && terminada(s); }
     function docsPendientes() { return (D && D.solicitudes || []).filter(faltaCierre); }
+    function confPendientes() { return (D && D.solicitudes || []).filter(s => s.conformidad_pendiente); }
     let docDestino = null;
     function subirDoc(id, cual) { docDestino = {id, cual}; const i = document.getElementById('s-adj'); i.value = ''; i.click(); }
     async function docElegido(i) {
@@ -535,7 +536,7 @@
         const defs = [['inicio', 'Fichaje'], ['solicitudes', 'Permisos'], ...(puedeAprobar() ? [['aprobaciones', 'Aprobar']] : []), ...(veAgenda() ? [['calendario', 'Agenda']] : []), ['perfil', 'Legajo'], ...(D.rol === 0 ? [['admin', 'Admin']] : [])];
         document.getElementById('tabbar').innerHTML = defs.map(([id, l]) => `<button class="tab${tab === id ? ' on' : ''}" onclick="go('${id}')"><span class="pill">${svg(id)}${id === 'aprobaciones' && pendientes.length ? '<span class="dot"></span>' : ''}</span><span class="l">${l}</span></button>`).join('');
     }
-    function renderBell() { const n = anuncios.length + docsPendientes().length, el = document.getElementById('bell-n'); el.textContent = n; el.classList.toggle('hidden', n === 0); }
+    function renderBell() { const n = anuncios.length + docsPendientes().length + confPendientes().length, el = document.getElementById('bell-n'); el.textContent = n; el.classList.toggle('hidden', n === 0); }
 
     // --- Fichaje ---
     function minutosHoy(f) {
@@ -548,7 +549,7 @@
         const f = D.fichaje_hoy, dentro = !!(f && !f.salida), cerrado = !!(f && f.salida);
         const mins = minutosHoy(f), horas = `${Math.floor(mins / 60)}:${String(mins % 60).padStart(2, '0')}`;
         const offset = 270 - 270 * Math.min(mins / 480, 1);   // anillo de referencia a 8 h: la API no informa el horario del empleado
-        const pend = (D.solicitudes || []).filter(s => s.estado === 'PENDIENTE').length, nDocs = docsPendientes().length;
+        const pend = (D.solicitudes || []).filter(s => s.estado === 'PENDIENTE').length, nDocs = docsPendientes().length, nConf = confPendientes().length;
         const hoy = hoyISO(), prox = (D.francos || []).map(x => x.fecha).filter(x => x >= hoy).sort()[0];
         document.getElementById('p-inicio').innerHTML = `
             <div style="display:flex;flex-direction:column;gap:14px">
@@ -572,7 +573,7 @@
                 <button class="atajo" onclick="go('solicitudes')"><span class="top"><span class="chip" style="background:var(--bw);color:var(--tw)">${svg('cal', 15)}</span><b>${esc(D.dias_vacaciones ?? 0)} días</b></span><span class="l">Vacaciones disponibles</span></button>
                 <button class="atajo" onclick="go('solicitudes')"><span class="top"><span class="chip" style="background:var(--bi);color:var(--ti)">${svg('solicitudes', 15)}</span><b>${pend} pend.</b></span><span class="l">Solicitudes en curso</span></button>
                 ${veAgenda() ? `<button class="atajo" onclick="go('calendario')"><span class="top"><span class="chip" style="background:var(--bs);color:var(--ts_)">${svg('taza', 15)}</span><b>${prox ? fecha(prox).slice(0, 6) : '—'}</b></span><span class="l">Próximo medio franco</span></button>` : ''}
-                <button class="atajo" ${veAgenda() ? '' : 'style="grid-column:span 2"'} onclick="go('notifs')"><span class="top"><span class="chip" style="background:var(--bn);color:var(--tn)">${svg('check', 15)}</span><b>${anuncios.length + nDocs}</b></span><span class="l">Avisos pendientes</span></button>
+                <button class="atajo" ${veAgenda() ? '' : 'style="grid-column:span 2"'} onclick="go('notifs')"><span class="top"><span class="chip" style="background:var(--bn);color:var(--tn)">${svg('check', 15)}</span><b>${anuncios.length + nDocs + nConf}</b></span><span class="l">Avisos pendientes</span></button>
             </div></div>`;
     }
     function ficharGPS() {
@@ -611,6 +612,8 @@
                 const id = Number(s.id), lnk = (a, txt) => `<a href="/api/archivo/${encodeURIComponent(a)}" target="_blank" rel="noopener">${txt}</a>`;
                 const docs = [tieneA(s.archivo) ? lnk(s.archivo, 'Ver documento') : s.estado === 'PENDIENTE' ? `<button class="lnkb" onclick="subirDoc(${id}, 'inicio')">${t.requiere_foto === 1 ? 'Falta el certificado · Adjuntar' : 'Adjuntar documento'}</button>` : (t.requiere_foto === 1 ? 'Sin certificado' : 'Sin documento')];
                 if (t.requiere_cierre === 1) docs.push(tieneA(s.archivo_cierre) ? lnk(s.archivo_cierre, 'Ver constancia de cierre') : faltaCierre(s) ? `<button class="lnkb" style="color:var(--dg)" onclick="subirDoc(${id}, 'cierre')">Falta la constancia de cierre · Subir</button>` : 'Constancia de cierre: se pide al terminar');
+                if (s.conformidad_pendiente) docs.push(`<button class="lnkb" style="color:var(--dg)" onclick="firmarConformidad(${id})">Falta firmar la conformidad · Firmar</button>`);
+                else if (s.conformidad_en) docs.push(`<a href="/api/solicitud/${id}/conformidad" target="_blank" rel="noopener">Conformidad firmada el ${fecha(String(s.conformidad_en).slice(0, 10))}</a>`);
                 return `<div class="card sol"><div class="sol-top"><div style="min-width:0"><div class="sol-c">${esc(s.concepto)}</div><div class="sol-f">${textoFechas(s)}</div></div><span class="badge ${cls}">${esc(s.estado)}</span></div>
                     <div class="sol-m">${esc(s.motivo)}</div>${docs.map(d => `<div class="sol-a">${svg('clip', 13)}${d}</div>`).join('')}
                     ${s.estado === 'PENDIENTE' ? `<button class="btn btn-out" style="align-self:flex-start" onclick="cancelarSolicitud(${Number(s.id)})">Cancelar solicitud</button>` : ''}</div>`;
@@ -716,14 +719,25 @@
     }
     function marcarVistos() { anuncios.filter(a => !a.visto_en).forEach(a => { a.visto_en = 'ahora'; req(`/api/anuncios/${a.id}/visto`); }); renderNotifs(); }
     function renderNotifs() {
-        const docs = docsPendientes().map(s => `<div class="card notif" style="border-left-color:var(--dg)"><div class="t"><span>Falta la constancia de cierre</span><span class="c">${esc(s.concepto)}</span></div><div class="x">${textoFechas(s)}\nEl permiso ya terminó: subí el documento que te dieron (PDF o foto).</div>
+        const conf = confPendientes().map(s => `<div class="card notif" style="border-left-color:var(--dg)"><div class="t"><span>Conformidad de vacaciones</span><span class="c">${esc(s.concepto)}</span></div><div class="x">${esc(s.conformidad_pendiente)}</div>
+            <button class="btn" style="height:42px;font-size:13px;margin-top:4px;background:var(--ok)" onclick="firmarConformidad(${Number(s.id)})">${svg('check', 15, 'style="stroke-width:2.6"')} Firmar conformidad</button></div>`).join('');
+        const docs = conf + docsPendientes().map(s => `<div class="card notif" style="border-left-color:var(--dg)"><div class="t"><span>Falta la constancia de cierre</span><span class="c">${esc(s.concepto)}</span></div><div class="x">${textoFechas(s)}\nEl permiso ya terminó: subí el documento que te dieron (PDF o foto).</div>
             <button class="btn" style="height:42px;font-size:13px;margin-top:4px" onclick="subirDoc(${Number(s.id)}, 'cierre')">${svg('clip', 15)} Subir constancia</button></div>`).join('');
         document.getElementById('p-notifs').innerHTML = `<div style="display:flex;flex-direction:column;gap:14px">${docs}${anuncios.length ? anuncios.map(a => `<div class="card notif"><div class="t"><span>${esc(a.titulo)}</span><span class="c">${esc((a.creado_en || '').slice(0, 16))}</span></div><div class="x">${esc(a.cuerpo)}</div>
             <button class="btn" style="height:42px;font-size:13px;margin-top:4px;background:var(--ok)" onclick="firmarAnuncio(${Number(a.id)})">${svg('check', 15, 'style="stroke-width:2.6"')} Firmar recibido</button></div>`).join('') : docs ? '' : '<div class="vacio">No hay avisos pendientes.</div>'}</div>`;
     }
     function firmarAnuncio(id) {
-        const a = anuncios.find(x => x.id === id); anuncioAFirmar = id;
+        const a = anuncios.find(x => x.id === id); anuncioAFirmar = id; confAFirmar = null;
+        document.getElementById('fa-h').textContent = 'Firmar recibido'; document.getElementById('btn-fa').textContent = 'Confirmar recibido';
         document.getElementById('fa-titulo').innerHTML = `Vas a firmar el recibido de <b>${esc(a ? a.titulo : '')}</b>. Queda registrado con fecha y hora.`;
+        document.getElementById('fa-dni').value = ''; document.getElementById('fa-msg').textContent = '';
+        abrirHoja('h-firma'); document.getElementById('fa-dni').focus();
+    }
+    // Conformidad de vacaciones (2.19.0): usa la misma hoja de firma que los anuncios.
+    function firmarConformidad(id) {
+        const s = (D.solicitudes || []).find(x => Number(x.id) === id); if (!s) return; confAFirmar = id;
+        document.getElementById('fa-h').textContent = 'Firmar conformidad'; document.getElementById('btn-fa').textContent = 'Firmar conformidad';
+        document.getElementById('fa-titulo').innerText = s.conformidad_pendiente + '\n\nLa firma queda registrada con fecha y hora.';
         document.getElementById('fa-dni').value = ''; document.getElementById('fa-msg').textContent = '';
         abrirHoja('h-firma'); document.getElementById('fa-dni').focus();
     }
@@ -731,6 +745,12 @@
         const dni = document.getElementById('fa-dni').value.trim(), msg = document.getElementById('fa-msg'), btn = document.getElementById('btn-fa');
         if (!dni) { msg.textContent = 'Ingresá tu DNI.'; return; }
         btn.disabled = true;
+        if (confAFirmar) {
+            let rc = await req('/api/solicitud/conformidad', {solicitud_id: confAFirmar, dni});
+            btn.disabled = false;
+            if (!rc.ok) { msg.textContent = rc.status === 429 ? 'Demasiados intentos. Esperá un minuto.' : (rc.data.msg || 'No se pudo registrar.'); return; }
+            cerrarHoja('h-firma'); confAFirmar = null; toast('Conformidad registrada.'); await recargar(); return;
+        }
         let r = await req(`/api/anuncios/${anuncioAFirmar}/firmar`, {dni});
         btn.disabled = false;
         if (!r.ok) { msg.textContent = r.status === 429 ? 'Demasiados intentos. Esperá un minuto.' : (r.data.msg || 'No se pudo registrar.'); if (r.status !== 400 || !String(r.data.msg).startsWith('DNI')) cargarAnuncios(); return; }

@@ -3,10 +3,14 @@ import os
 import uuid
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, Form, Request, UploadFile, File
-from fastapi.responses import JSONResponse
+import html
 
-from database import get_db, requiere_sesion, check_magic_bytes, limiter, sucursal_abre, solicitud_terminada
+from fastapi import APIRouter, Depends, Form, Request, UploadFile, File
+from fastapi.responses import HTMLResponse, JSONResponse
+from jztech_core import sessions
+
+from database import (get_db, requiere_sesion, check_magic_bytes, limiter, sucursal_abre, solicitud_terminada,
+                      get_real_ip, minutos_tarde, texto_conformidad)
 
 router = APIRouter()
 
@@ -28,6 +32,14 @@ async def emp_datos(request: Request, user: dict = Depends(requiere_sesion)):
         cfg_row = await db.fetchrow("SELECT * FROM configuracion WHERE id=1")
         cfg = dict(cfg_row) if cfg_row else {}
         tipos = [dict(r) for r in await db.fetch("SELECT * FROM tipos_solicitud")]
+        if cfg.get('conformidad_vac') == 1:
+            # Vacaciones aprobadas sin firmar que todavia no terminaron: la app muestra el texto y pide la firma.
+            # (Al activar la opcion no se reclaman las vacaciones que ya pasaron.)
+            descuentan = {t['nombre'] for t in tipos if t['descuenta_dias'] == 1}
+            hoy = datetime.now().strftime("%Y-%m-%d")
+            for s in sol:
+                if s['estado'] == 'APROBADA' and s['concepto'] in descuentan and not s.get('conformidad_en') and (s['fecha_fin'] or s['fecha_ausencia']) >= hoy:
+                    s['conformidad_pendiente'] = texto_conformidad(cfg.get('conformidad_vac_texto'), u['nombre'], user['dni'], s['fecha_ausencia'], s['fecha_fin'])
         fh = await db.fetchrow("SELECT fecha_hora, salida_manual FROM fichajes WHERE dni=$1 AND fecha_hora LIKE $2 ORDER BY id DESC LIMIT 1", user['dni'], f"{datetime.now().strftime('%Y-%m-%d')}%")
         fichaje_hoy = {"entrada": fh['fecha_hora'][11:16], "salida": fh['salida_manual']} if fh else None
 
@@ -102,15 +114,17 @@ async def fichar(request: Request, lat: float = Form(...), lon: float = Form(...
                 h_ent = datetime.strptime(u['hora_entrada'], "%H:%M")
                 if franco and franco['turno'] == 'MAÑANA': h_ent = datetime.strptime(cfg.get('franco_manana_ingreso', '15:00'), "%H:%M")
 
+            h_esperada = h_ent.strftime("%H:%M")
             h_ent = h_ent + timedelta(minutes=cfg.get('tolerancia_tarde', 10))
 
             if franco:
                 tarde = 0
             else:
                 tarde = 1 if datetime.strptime(datetime.now().strftime("%H:%M"), "%H:%M") > h_ent else 0
+            mins_tarde = minutos_tarde(datetime.now().strftime("%H:%M"), h_esperada) if tarde else 0
 
             motivo_ent = f"[GPS {int(dist)}m - Auditoría]" if is_fuera_rango else ""
-            await db.execute("INSERT INTO fichajes (dni, sucursal, fecha_hora, lat, lon, distancia, tarde, motivo_entrada) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)", user['dni'], u['sucursal'], datetime.now().strftime("%Y-%m-%d %H:%M:%S"), float(lat), float(lon), float(dist), tarde, motivo_ent)
+            await db.execute("INSERT INTO fichajes (dni, sucursal, fecha_hora, lat, lon, distancia, tarde, motivo_entrada, minutos_tarde) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)", user['dni'], u['sucursal'], datetime.now().strftime("%Y-%m-%d %H:%M:%S"), float(lat), float(lon), float(dist), tarde, motivo_ent, mins_tarde)
             return {"msg": f"Ingreso registrado con éxito ({int(dist)}m)"}
 
 
@@ -218,3 +232,58 @@ async def cancelar_solicitud(request: Request, solicitud_id: int = Form(...), us
 
         await db.execute("DELETE FROM solicitudes WHERE id=$1", solicitud_id)
     return {"msg": "Solicitud cancelada de manera exitosa."}
+
+
+# === CONFORMIDAD DE VACACIONES (2.19.0, opcional: Ajustes del Sistema > Politicas de Licencias) ===
+
+async def _sol_vacaciones(db, solicitud_id: int):
+    return await db.fetchrow("SELECT s.*, u.nombre, u.sucursal, ts.descuenta_dias FROM solicitudes s JOIN usuarios u ON u.dni=s.dni JOIN tipos_solicitud ts ON ts.nombre=s.concepto WHERE s.id=$1", solicitud_id)
+
+
+@router.post("/api/solicitud/conformidad")
+# Limite por sesion y no por IP, como la firma de anuncios: una sucursal suele salir por la misma IP publica.
+@limiter.limit("5/minute", key_func=lambda request: request.cookies.get(sessions.SESSION_COOKIE_NAME) or get_real_ip(request))
+async def firmar_conformidad(request: Request, solicitud_id: int = Form(...), dni: str = Form(""), user: dict = Depends(requiere_sesion)):
+    # Igual que la firma de anuncios: pide escribir el DNI de la sesion y guarda fecha, hora e IP. Ademas guarda el
+    # texto tal como se firmo, porque la plantilla es editable.
+    solo_digitos = lambda s: "".join(c for c in str(s) if c.isdigit())
+    if not solo_digitos(dni) or solo_digitos(dni) != solo_digitos(user['dni']):
+        return JSONResponse(status_code=400, content={"msg": "DNI incorrecto. La conformidad no se firmó."})
+    async with get_db() as db:
+        cfg = await db.fetchrow("SELECT conformidad_vac, conformidad_vac_texto FROM configuracion WHERE id=1")
+        sol = await _sol_vacaciones(db, solicitud_id)
+        if not sol or sol['dni'] != user['dni']: return JSONResponse(status_code=403, content={"msg": "Acceso denegado."})
+        if not cfg or cfg['conformidad_vac'] != 1 or sol['descuenta_dias'] != 1 or sol['estado'] != 'APROBADA':
+            return JSONResponse(status_code=400, content={"msg": "Esta solicitud no pide conformidad."})
+        texto = texto_conformidad(cfg['conformidad_vac_texto'], sol['nombre'], sol['dni'], sol['fecha_ausencia'], sol['fecha_fin'])
+        res = await db.execute("UPDATE solicitudes SET conformidad_en=$2, conformidad_ip=$3, conformidad_texto=$4 WHERE id=$1 AND estado='APROBADA' AND COALESCE(conformidad_en,'')=''", solicitud_id, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), get_real_ip(request), texto)
+    if res == "UPDATE 0": return JSONResponse(status_code=400, content={"msg": "La conformidad ya estaba firmada."})
+    return {"msg": "Conformidad registrada."}
+
+
+@router.get("/api/solicitud/{solicitud_id}/conformidad")
+async def ver_conformidad(solicitud_id: int, user: dict = Depends(requiere_sesion)):
+    """Hoja para ver o imprimir: el texto firmado con su fecha e IP, o el texto con renglon para firmar a mano."""
+    async with get_db() as db:
+        yo = await db.fetchrow("SELECT rol, sucursal FROM usuarios WHERE dni=$1", user['dni'])
+        sol = await _sol_vacaciones(db, solicitud_id)
+        cfg = await db.fetchrow("SELECT empresa_nombre, conformidad_vac_texto FROM configuracion WHERE id=1")
+    permitido = sol and (sol['dni'] == user['dni'] or yo['rol'] == 0 or (yo['rol'] == 1 and yo['sucursal'] == sol['sucursal']))
+    if not permitido or sol['descuenta_dias'] != 1 or sol['estado'] != 'APROBADA':
+        return JSONResponse(status_code=404, content={"msg": "No hay conformidad para esta solicitud."})
+    e = html.escape
+    # El renglon para firmar a mano va siempre: quien quiera el papel firmado lo imprime igual.
+    pie = "<div class=\"m\"><span>Firma</span><span>Aclaración</span><span>Fecha</span></div>"
+    if sol['conformidad_en']:
+        texto = sol['conformidad_texto']
+        pie = f"<p class=\"f\">Firmado en la app por {e(sol['nombre'])} (DNI {e(sol['dni'])}) el {e(sol['conformidad_en'])} desde la IP {e(sol['conformidad_ip'] or '-')}.</p>" + pie
+    else:
+        texto = texto_conformidad(cfg['conformidad_vac_texto'] if cfg else None, sol['nombre'], sol['dni'], sol['fecha_ausencia'], sol['fecha_fin'])
+    return HTMLResponse(f"""<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conformidad de vacaciones #{solicitud_id}</title><style>
+body{{font:16px/1.7 Georgia,serif;color:#111;max-width:720px;margin:40px auto;padding:0 24px}}h1{{font-size:20px;margin:0 0 4px}}
+small{{color:#555}}.t{{margin:32px 0;white-space:pre-line}}.f{{font-size:13px;color:#333;border-top:1px solid #999;padding-top:12px}}
+.m{{display:flex;gap:24px;margin-top:90px}}.m span{{flex:1;border-top:1px solid #111;padding-top:6px;font-size:13px;text-align:center}}
+button{{font:14px system-ui,sans-serif;padding:8px 16px;margin-top:32px;cursor:pointer}}@media print{{button{{display:none}}}}</style></head><body>
+<h1>Conformidad de vacaciones</h1><small>{e((cfg['empresa_nombre'] if cfg else '') or '')} · Solicitud #{solicitud_id}</small>
+<div class="t">{e(texto)}</div>{pie}<button onclick="window.print()">Imprimir</button></body></html>""")

@@ -2,6 +2,41 @@
 
 Cambios de JZPass, del más nuevo al más viejo. Cada entrada corresponde a un push a `main`.
 
+## 2.19.0 — 2026-12-23
+
+Tag `v2.19.0`.
+
+### Nuevo
+- **Minutos de llegada tarde.** Además de contar las veces, ahora se cuenta el tiempo. Se mide **desde la hora de
+  entrada del empleado**, no desde el fin de la tolerancia: con entrada 09:00 y tolerancia de 10 minutos, quien
+  ficha 09:25 llegó 25 minutos tarde (y quien ficha 09:08 no llegó tarde). En feriado con sucursal abierta se mide
+  desde la apertura de feriado. Los minutos se guardan en el fichaje, así que cambiar después el horario del
+  empleado no cambia la historia; al corregir una entrada desde el panel se recalculan.
+  - **Reportes:** el resumido suma las columnas `Minutos Tarde` y `Tiempo Tarde (h:mm)` al lado de `Llegadas
+    Tarde`; el detallado suma `Minutos Tarde` al lado de `Llegada Tarde`.
+  - **Panel:** *Llegada tarde · 25 min* en Asistencias (En vivo y Registros), y la ficha del empleado muestra las
+    llegadas tarde del mes con el tiempo total.
+  - **API `/api/v1/reportes/asistencia`:** el resumen y cada jornada traen `minutos_tarde`.
+- **Conformidad de vacaciones, opcional y apagada.** Se activa en **Ajustes del Sistema > Políticas de Licencias >
+  Pedir Conformidad Firmada de las Vacaciones**. Con la opción activa, cuando se aprueban vacaciones el empleado
+  recibe un aviso en la app con el texto de conformidad y lo **firma escribiendo su DNI** (igual que el recibido de
+  los anuncios); queda guardado el texto firmado, la fecha, la hora y la IP. Desde la solicitud (panel y app) se
+  abre la **hoja para imprimir**, con renglón de firma, aclaración y fecha por si además se quiere el papel.
+  - El **texto es editable** en el mismo lugar. Se completan solos `[datos]` (nombre y DNI), `[día inicio]`,
+    `[día fin]` y `[total de días de vacaciones]`. Si se deja vacío vuelve el texto inicial.
+  - Se pide solo en los conceptos que descuentan días de vacaciones y solo para vacaciones que todavía no
+    terminaron (al activarla no reclama las viejas).
+  - Si después de firmada se cambian las fechas o se revoca la aprobación, la firma queda sin efecto y, si sigue
+    aprobada, se vuelve a pedir.
+- Privacidad: describe el dato nuevo (firma de la conformidad con fecha, hora e IP).
+
+### Para actualizar
+- Nada que hacer: las columnas nuevas se crean solas al arrancar. Los fichajes tarde anteriores se completan una
+  sola vez con el horario que el empleado tiene hoy.
+- **Cambia el archivo del reporte:** quien lea el CSV por posición de columna (planillas, flujos de n8n) tiene que
+  correr las columnas: en el resumido entran dos después de `Llegadas Tarde` y en el detallado una después de
+  `Llegada Tarde`. Quien lo lea por nombre de columna no tiene que tocar nada.
+
 ## 2.18.0 — 2026-12-21
 
 Tag `v2.18.0`. Usa jztech-core 0.3.0.

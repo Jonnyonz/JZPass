@@ -494,6 +494,8 @@
                         <div class="cfg-row"><div class="l"><b>Días de Vacaciones Base (Nuevos Empleados)</b><small>Saldo inicial al dar de alta un legajo.</small></div><span class="unit"><input type="number" id="c_vac_base"><span>días</span></span></div>
                         <div class="cfg-row"><div class="l"><b>Aviso Previo Mínimo para Vacaciones (Días)</b><small>Anticipación mínima para pedir vacaciones.</small></div><span class="unit"><input type="number" id="c_vac"><span>días</span></span></div>
                         <div class="cfg-row"><div class="l"><b>Permitir a Encargados Aprobar Permisos</b><small>Si está apagado, solo RRHH aprueba.</small></div><select id="c_enc_aprueba" class="hidden"><option value="1">SÍ</option><option value="0">NO</option></select><button class="tg" id="tg-c_enc_aprueba" onclick="toggleSel('c_enc_aprueba')"><i></i></button></div>
+                        <div class="cfg-row"><div class="l"><b>Pedir Conformidad Firmada de las Vacaciones</b><small>Al aprobar vacaciones, el empleado firma en la app el texto de abajo. Desde la solicitud se puede imprimir.</small></div><select id="c_conf_vac" class="hidden"><option value="1">SÍ</option><option value="0">NO</option></select><button class="tg" id="tg-c_conf_vac" onclick="toggleSel('c_conf_vac')"><i></i></button></div>
+                        <div class="cfg-row" style="display:block;"><div class="l"><b>Texto de la Conformidad</b><small>Se completan solos: [datos] (nombre y DNI), [día inicio], [día fin] y [total de días de vacaciones].</small></div><textarea id="c_conf_txt" rows="5" maxlength="3000" style="width:100%; margin-top:10px;"></textarea></div>
                     </div>
                 </div>
                 <div class="cfg-g">
@@ -917,7 +919,7 @@
         else if(f_date < hoy()) { salida = minsToHM(t_sal).padStart(5, '0'); salidaAuto = true; }
         let total = salida ? timeToMins(salida) - t_in : null;
         let lim = parseFloat(dG.config.distancia_gps) || 0, dist = parseFloat(x.distancia) || 0;
-        return { f_date, f_in, t_in, t_ent, t_sal, tarde, franco, esFer, salida, salidaAuto, anticipada, total, fuera: lim > 0 && dist > lim, dist, manual: !!(x.motivo_entrada), u, sucObj };
+        return { f_date, f_in, t_in, t_ent, t_sal, tarde, minTarde: tarde ? t_in - t_ent : 0, franco, esFer, salida, salidaAuto, anticipada, total, fuera: lim > 0 && dist > lim, dist, manual: !!(x.motivo_entrada), u, sucObj };
     }
 
     // Empleados activos sin fichaje el dia d, con la razon (feriado, franco, permiso o falta).
@@ -1074,7 +1076,7 @@
                     let c = calcFichaje(x), dot = 'var(--ok)', sub = 'Dentro del radio · ' + Math.round(c.dist) + ' m', subc = 'var(--ts)';
                     if(c.fuera) { dot = 'var(--dg)'; sub = 'Fichó fuera del radio · ' + Math.round(c.dist) + ' m'; subc = 'var(--dgt)'; }
                     else if(c.manual) { dot = 'var(--ac)'; sub = 'Entrada corregida: ' + x.motivo_entrada; }
-                    else if(c.tarde) { dot = 'var(--wn)'; sub = 'Llegada tarde'; subc = 'var(--wnt)'; }
+                    else if(c.tarde) { dot = 'var(--wn)'; sub = 'Llegada tarde · ' + c.minTarde + ' min'; subc = 'var(--wnt)'; }
                     if(x.salida_manual) { dot = 'var(--tm)'; sub = 'Salió ' + x.salida_manual + (x.motivo_salida && x.motivo_salida !== 'App JZ PASS' ? ' · ' + x.motivo_salida : ''); subc = 'var(--ts)'; }
                     return `<div class="pr"><span class="av">${ini(u.nombre)}<span class="st" style="background:${dot}"></span></span><div class="tx"><b>${esc(u.nombre)}</b><small style="color:${subc}">${esc(sub)}</small></div><span class="h" style="color:${c.tarde ? 'var(--wnt)' : 'var(--tp)'}">${c.f_in}</span></div>`;
                 }
@@ -1092,7 +1094,7 @@
         let filtrados = dG.fichajes.filter(x => (!tN || x.nombre.toLowerCase().includes(tN) || x.dni.includes(tN)) && (!tS || x.sucursal.toLowerCase().includes(tS)) && (!d || x.fecha_hora.startsWith(d)));
         let filas = filtrados.sort((a, b) => b.fecha_hora.localeCompare(a.fecha_hora)).map(x => {
             let c = calcFichaje(x);
-            let estIn = c.franco ? `<small style="color:var(--okt)">A tiempo (franco)</small>` : c.tarde ? `<small style="color:var(--wnt)">Llegada tarde</small>` : `<small style="color:var(--okt)">A tiempo</small>`;
+            let estIn = c.franco ? `<small style="color:var(--okt)">A tiempo (franco)</small>` : c.tarde ? `<small style="color:var(--wnt)">Llegada tarde · ${c.minTarde} min</small>` : `<small style="color:var(--okt)">A tiempo</small>`;
             if(c.manual) estIn += `<br><small style="color:var(--act)">Corregido: ${esc(x.motivo_entrada)}</small>`;
             let sal = c.salida ? `<b class="mono">${esc(c.salida)}</b><br><small style="color:${c.salidaAuto ? 'var(--tm)' : c.anticipada ? 'var(--dgt)' : 'var(--okt)'}">${c.salidaAuto ? 'Cierre automático' : c.anticipada ? 'Salida anticipada' : 'A tiempo'}${x.salida_manual && x.motivo_salida && x.motivo_salida !== 'App JZ PASS' ? ' · ' + esc(x.motivo_salida) : ''}</small>` : `<b class="mono muted">—</b><br><small class="muted">En curso</small>`;
             let gps = c.fuera ? `<span class="badge b-dg" style="text-transform:none;">FUERA · ${Math.round(c.dist)} m</span>` : `<span class="badge b-ok" style="text-transform:none;">OK · ${Math.round(c.dist)} m</span>`;
@@ -1149,6 +1151,8 @@
         let docRow = (a, titulo, sub, alerta) => tieneArchivo(a) ? `<a class="adj" href="/api/archivo/${esc(a)}" target="_blank"><span class="ic badge b-in" style="padding:0;">${svg('doc', 18)}</span><div><b>${titulo}</b><small>${sub} · clic para ver</small></div></a>` : `<div class="adj"><span class="ic badge ${alerta ? 'b-dg' : 'b-ne'}" style="padding:0;">${svg('doc', 18)}</span><div><b>${titulo}: sin adjuntar</b><small>${sub}</small></div></div>`;
         let adj = docRow(s.archivo, 'Documento de la solicitud', ts.requiere_foto === 1 ? 'Este concepto exige certificado' : 'Este concepto no exige certificado', ts.requiere_foto === 1);
         if(ts.requiere_cierre === 1) adj += docRow(s.archivo_cierre, 'Constancia de cierre', faltaCierre(s) ? 'Pendiente: el permiso ya terminó y el empleado tiene el aviso en la app' : tieneArchivo(s.archivo_cierre) ? 'Subida al volver' : 'Se pide cuando termina el permiso', faltaCierre(s));
+        // Conformidad de vacaciones (2.19.0): se ve si la opción está activa o si ya quedó firmada.
+        if(ts.descuenta_dias === 1 && s.estado === 'APROBADA' && (s.conformidad_en || dG.config.conformidad_vac === 1)) adj += `<a class="adj" href="/api/solicitud/${s.id}/conformidad" target="_blank"><span class="ic badge ${s.conformidad_en ? 'b-ok' : 'b-wn'}" style="padding:0;">${svg('doc', 18)}</span><div><b>Conformidad de vacaciones${s.conformidad_en ? '' : ': sin firmar'}</b><small>${s.conformidad_en ? 'Firmada en la app el ' + fmtFA(s.conformidad_en) + ' ' + esc(String(s.conformidad_en).slice(11, 16)) : 'El empleado tiene el aviso en la app'} · clic para ver o imprimir</small></div></a>`;
         let foot = '';
         if(solBandeja === 'PENDIENTE') {
             let fechas = multi ? `<span style="display:flex; gap:6px; align-items:center;"><input type="date" id="v-inicio-${s.id}" value="${s.fecha_ausencia}"><span class="muted">→</span><input type="date" id="v-fin-${s.id}" value="${s.fecha_fin}"></span>` : '';
@@ -1311,7 +1315,7 @@
         let bloqueado = u.bloqueado_hasta && String(u.bloqueado_hasta).trim() !== '' && u.bloqueado_hasta > ahoraStr;
         let mios = dG.fichajes.filter(x => x.dni === u.dni).sort((a, b) => b.fecha_hora.localeCompare(a.fecha_hora));
         let delMes = mios.filter(x => x.fecha_hora.startsWith(mes)).map(calcFichaje);
-        let horas = delMes.reduce((s, c) => s + (c.total || 0), 0), tardes = delMes.filter(c => c.tarde).length, fuera = delMes.filter(c => c.fuera).length;
+        let horas = delMes.reduce((s, c) => s + (c.total || 0), 0), tardes = delMes.filter(c => c.tarde).length, minTarde = delMes.reduce((s, c) => s + c.minTarde, 0), fuera = delMes.filter(c => c.fuera).length;
         let estado = (bloqueado ? '<span class="badge b-dg">Bloqueado</span>' : u.activo ? '<span class="badge b-ok">Activo</span>' : `<span class="badge b-ne">Inactivo${u.fecha_baja ? ' · baja ' + fmtFA(u.fecha_baja) : ''}</span>`)
             + (u.mfa ? ' <span class="badge b-in" title="Entra con clave y código de su celular">2 pasos</span>' : '');
         let dom = [u.calle, u.altura].filter(Boolean).join(' ') + (u.depto ? ' · ' + u.depto : '') + (u.cp ? ' · CP ' + u.cp : '');
@@ -1322,7 +1326,7 @@
             + (u.mfa && dG.rol === 0 ? `<button class="btn" title="Para quien perdió el celular y los códigos de recuperación" onclick="if(confirm('¿Quitar la verificación en dos pasos de ${esc(u.nombre)}? Va a entrar solo con su clave.')) accion('quitar_mfa',{d1:'${esc(u.dni)}'})">Quitar verificación en 2 pasos</button>` : '')
             + (u.activo ? `<button class="btn btn-dg" onclick="darDeBaja('${esc(u.dni)}')">Dar de baja</button>` : `<button class="btn" style="color:var(--okt);" onclick="reactivar('${esc(u.dni)}')">Reactivar</button>`);
         box.innerHTML = `<div class="ficha-h"><div class="who"><span class="av">${ini(u.nombre)}</span><div><div class="nm"><span>${esc(u.nombre)}</span>${estado}</div><small>${[rolTxt(u.rol), esc(u.sucursal)].filter(Boolean).join(' · ')} · Legajo <span class="mono">${esc(u.dni)}</span></small></div></div><div class="acts">${acts}</div></div>
-        <div class="ficha-b"><div class="stats"><div><span class="cap">Días de vacaciones</span><b>${u.dias_vacaciones ?? '—'}</b></div><div><span class="cap">Horas en el mes</span><b>${delMes.length ? minsToHM(horas) : '—'}</b></div><div><span class="cap">Llegadas tarde (mes)</span><b style="color:${tardes ? 'var(--wnt)' : 'var(--tp)'}">${tardes}</b></div><div><span class="cap">Fuera de radio (mes)</span><b style="color:${fuera ? 'var(--dgt)' : 'var(--tp)'}">${fuera}</b></div></div>
+        <div class="ficha-b"><div class="stats"><div><span class="cap">Días de vacaciones</span><b>${u.dias_vacaciones ?? '—'}</b></div><div><span class="cap">Horas en el mes</span><b>${delMes.length ? minsToHM(horas) : '—'}</b></div><div><span class="cap">Llegadas tarde (mes)</span><b style="color:${tardes ? 'var(--wnt)' : 'var(--tp)'}">${tardes}${tardes ? ` <small style="font-weight:500;">· ${minsToHM(minTarde)} h</small>` : ''}</b></div><div><span class="cap">Fuera de radio (mes)</span><b style="color:${fuera ? 'var(--dgt)' : 'var(--tp)'}">${fuera}</b></div></div>
         <div class="g2" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:22px;"><div><div class="cap" style="margin-bottom:6px;">Datos del legajo</div>${datos.map(([k, val]) => `<div class="kv"><span>${k}</span><b>${val}</b></div>`).join('')}<div style="display:flex; gap:8px; margin-top:14px;">${tieneArchivo(u.mapa) ? `<a class="lnk" href="/api/archivo/${esc(u.mapa)}" target="_blank">${svg('doc', 14)}Documento adjunto</a>` : ''}<button class="lnk" onclick="abrirHistorial('${esc(u.dni)}')">${svg('solic', 14)}Historial y documentos</button></div></div>
         <div><div class="cap" style="margin-bottom:6px;">Últimos fichajes</div>${mios.slice(0, 6).map(x => { let c = calcFichaje(x); return `<div class="fx"><span>${fmtF(c.f_date)}</span><b>${c.f_in} → ${c.salida || '…'}</b><span class="badge ${c.tarde ? 'b-wn' : c.fuera ? 'b-dg' : c.total === null ? 'b-in' : 'b-ok'}" style="font-family:var(--m);">${c.total === null ? 'en curso' : minsToHM(c.total)}</span></div>`; }).join('') || '<div class="muted" style="font-size:13px; padding:10px 0;">Sin fichajes registrados.</div>'}</div></div></div>`;
     }
@@ -1402,7 +1406,7 @@
         if(id === 'sub-api') cargarClaves();
     }
     function toggleSel(id) { let s = document.getElementById(id); s.value = s.value === '1' ? '0' : '1'; pintarToggles(); }
-    function pintarToggles() { ['c_gps_est', 'c_enc_aprueba'].forEach(id => document.getElementById('tg-' + id).classList.toggle('on', v(id) === '1')); }
+    function pintarToggles() { ['c_gps_est', 'c_enc_aprueba', 'c_conf_vac'].forEach(id => document.getElementById('tg-' + id).classList.toggle('on', v(id) === '1')); }
     function renderConfig() {
         let c = dG.config; if(!c) return;
         document.getElementById('c_empresa').value = c.empresa_nombre || ''; document.getElementById('c_color').value = c.color_primario || '#2962ff';
@@ -1410,11 +1414,12 @@
         document.getElementById('c_jornada').value = c.jornada_minima_hs || 3.0; document.getElementById('c_tol').value = c.tolerancia_tarde;
         document.getElementById('c_fmanana').value = c.franco_manana_ingreso || "15:00"; document.getElementById('c_ftarde').value = c.franco_tarde_salida || "12:00";
         document.getElementById('c_vac_base').value = c.vacaciones_base || 14; document.getElementById('c_vac').value = c.vac_anticipo_dias; document.getElementById('c_enc_aprueba').value = c.encargados_aprueban || 0;
+        document.getElementById('c_conf_vac').value = c.conformidad_vac || 0; document.getElementById('c_conf_txt').value = c.conformidad_vac_texto || '';
         document.getElementById('c_log').value = c.intentos_login; document.getElementById('c_pwpre').value = c.pw_prefijo || "Jz"; document.getElementById('c_pwsuf').value = c.pw_sufijo || "*";
         pintarToggles();
     }
     function ejecutarGuardarConfig() {
-        accion('guardar_config', { empresa: v('c_empresa'), color: v('c_color'), gps: v('c_gps'), tol: v('c_tol'), anti: v('c_anti'), vac_ant: v('c_vac'), intentos: v('c_log'), jornada: v('c_jornada'), f_manana: v('c_fmanana'), f_tarde: v('c_ftarde'), gps_est: v('c_gps_est'), enc_aprueba: v('c_enc_aprueba'), pw_pre: v('c_pwpre'), pw_suf: v('c_pwsuf'), vac_base: v('c_vac_base') });
+        accion('guardar_config', { empresa: v('c_empresa'), color: v('c_color'), gps: v('c_gps'), tol: v('c_tol'), anti: v('c_anti'), vac_ant: v('c_vac'), intentos: v('c_log'), jornada: v('c_jornada'), f_manana: v('c_fmanana'), f_tarde: v('c_ftarde'), gps_est: v('c_gps_est'), enc_aprueba: v('c_enc_aprueba'), pw_pre: v('c_pwpre'), pw_suf: v('c_pwsuf'), vac_base: v('c_vac_base'), conf_vac: v('c_conf_vac'), conf_txt: v('c_conf_txt') });
     }
     function renderConceptos() {
         document.getElementById('b-conceptos').innerHTML = dG.tipos_solicitud.map(t => `<div class="c"><div class="l1"><b>${esc(t.nombre)}</b><span class="badge b-ne">Por ${t.tipo === 'DIAS' ? 'días' : 'horas'}</span></div><div class="rg"><div><span>Exige certificado</span><b style="color:${t.requiere_foto === 1 ? 'var(--dgt)' : 'var(--ts)'}">${t.requiere_foto === 1 ? 'Obligatorio' : 'Opcional'}</b></div><div><span>Documentos</span><b>${t.requiere_cierre === 1 ? 'Dos (constancia al volver)' : 'Uno'}</b></div><div><span>Resta vacaciones</span><b style="color:${t.descuenta_dias === 1 ? 'var(--wnt)' : 'var(--ts)'}">${t.descuenta_dias === 1 ? 'Sí' : 'No'}</b></div><div><span>Carga horaria</span><b class="mono">${t.horas_por_dia} h / día</b></div></div><div class="ft"><button class="btn-link" onclick="abrirConcepto('${esc(t.nombre)}')">Editar</button><button class="btn-link dg ml" onclick="if(confirm('¿Eliminar el concepto ${esc(t.nombre)}?')) accion('borrar_concepto',{nombre:'${esc(t.nombre)}'})">Borrar</button></div></div>`).join('')

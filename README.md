@@ -37,7 +37,7 @@ cascarón sin red, pero el fichaje y las solicitudes exigen conexión. Tema clar
 - **Fichaje con GPS:** el navegador toma la ubicación y el servidor calcula la distancia a la
   sucursal del empleado. Si supera el límite configurado (50 m por defecto), el fichaje se
   rechaza, salvo que el "GPS estricto" esté desactivado. Marca las llegadas tarde según la
-  tolerancia, evita fichajes duplicados (anti-rebote) y no deja fichar la salida antes de la
+  tolerancia y guarda los minutos de demora (contados desde la hora de entrada), evita fichajes duplicados (anti-rebote) y no deja fichar la salida antes de la
   jornada mínima. Si la sucursal del empleado está desactivada o no existe, el fichaje se rechaza
   con un aviso para que el administrador lo reasigne.
 - **Feriados y convocatorias:** cada feriado indica qué sucursales abren (todas, ninguna o una
@@ -132,8 +132,8 @@ La app crea el esquema sola al arrancar (y agrega columnas nuevas si faltan):
 |---|---|
 | `usuarios` | Personal (clave: `dni`): rol, sucursal, horario, saldo de vacaciones, hash de clave, bloqueo, datos de contacto, estado activo/inactivo y fecha de baja |
 | `sucursales` | Nombre, coordenadas (para el GPS), horarios (incluidos los de feriado) y `activa` (una sucursal que cerró se desactiva: conserva fichajes y reportes; solo se borra si no tiene empleados ni fichajes) |
-| `fichajes` | Entradas y salidas con ubicación, distancia a la sucursal y llegada tarde |
-| `solicitudes`, `tipos_solicitud` | Solicitudes del personal y los conceptos que las definen |
+| `fichajes` | Entradas y salidas con ubicación, distancia a la sucursal, llegada tarde y minutos de tardanza |
+| `solicitudes`, `tipos_solicitud` | Solicitudes del personal (con la conformidad de vacaciones firmada, si se usa) y los conceptos que las definen |
 | `mediofrancos`, `feriados`, `feriados_convocados` | Medio francos, feriados (`sucs_abren`: `TODAS`, `NINGUNA` o nombres separados por coma) y personal convocado |
 | `configuracion` | Una sola fila (`id=1`) con los parámetros del sistema |
 | `jztech_sessions` | Sesiones abiertas: hash del token, DNI y vencimiento |
@@ -324,6 +324,7 @@ Docker, 8020 sin Docker); el HTTPS lo pone el proxy del servidor, que recibe el 
 | Aviso previo de vacaciones (días) | 14 | Anticipación mínima para pedir vacaciones. |
 | Intentos de login | 5 | Intentos fallidos antes de bloquear la cuenta 15 minutos. |
 | Encargados aprueban | no | Si los encargados pueden aprobar solicitudes de su sucursal. |
+| Conformidad de vacaciones | no | Al aprobar vacaciones, el empleado firma en la app (con su DNI) un texto de conformidad; queda con fecha, hora e IP y se imprime desde la solicitud. El texto se edita ahí mismo: `[datos]`, `[día inicio]`, `[día fin]` y `[total de días de vacaciones]` se completan solos. |
 
 ### Importar personal por CSV
 
@@ -343,8 +344,9 @@ sin clave responde 401 con `WWW-Authenticate: Bearer`, igual que Flex y Tracker3
 
 - `GET /api/v1/reportes/asistencia?desde=AAAA-MM-DD&hasta=AAAA-MM-DD&sucursal=&dni=&tipo=resumido|detallado&formato=json|csv`:
   el mismo reporte del panel (incluye a los dados de baja cuyo último día cae en el rango; máximo un año).
-  `resumido` devuelve por empleado días trabajados, llegadas tarde, faltas con sus fechas, horas y vacaciones;
-  `detallado` devuelve las jornadas (fecha, día, estado, ingreso, salida, horas, tarde, medio franco, motivos).
+  `resumido` devuelve por empleado días trabajados, llegadas tarde, minutos de tardanza, faltas con sus fechas,
+  horas y vacaciones; `detallado` devuelve las jornadas (fecha, día, estado, ingreso, salida, horas, tarde,
+  minutos de tardanza, medio franco, motivos).
   `formato=csv` baja el mismo archivo `;` que el botón del panel.
 - `GET /api/v1/empleados?sucursal=&activos=true`: personal sin datos de contacto ni claves (`activos=false` suma
   los dados de baja con su fecha).

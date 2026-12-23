@@ -14,7 +14,8 @@ from fastapi.responses import JSONResponse, Response
 
 from jztech_core import sessions
 
-from database import DB, VERSION, get_db, requiere_panel, hash_pw, gen_temp_pw, check_magic_bytes, sucursal_abre, logger
+from database import (DB, VERSION, get_db, requiere_panel, hash_pw, gen_temp_pw, check_magic_bytes, sucursal_abre, logger,
+                      minutos_tarde, CONFORMIDAD_TEXTO)
 
 
 class CSVInvalido(ValueError):
@@ -129,7 +130,11 @@ async def admin_actions(request: Request, action: str, adm: dict = Depends(requi
             elif action == "borrar_concepto":
                 await db.execute("DELETE FROM tipos_solicitud WHERE nombre=$1", str(form.get('nombre')))
             elif action == "guardar_config":
-                await db.execute("UPDATE configuracion SET empresa_nombre=$1, color_primario=$2, distancia_gps=$3, tolerancia_tarde=$4, anti_rebote_min=$5, vac_anticipo_dias=$6, intentos_login=$7, jornada_minima_hs=$8, franco_manana_ingreso=$9, franco_tarde_salida=$10, gps_estricto=$11, encargados_aprueban=$12, pw_prefijo=$13, pw_sufijo=$14, vacaciones_base=$15 WHERE id=1", str(form.get('empresa')), str(form.get('color')), float(form.get('gps')), int(form.get('tol')), int(form.get('anti')), int(form.get('vac_ant')), int(form.get('intentos')), float(form.get('jornada')), str(form.get('f_manana')), str(form.get('f_tarde')), int(form.get('gps_est')), int(form.get('enc_aprueba')), str(form.get('pw_pre')), str(form.get('pw_suf')), int(form.get('vac_base')))
+                # Conformidad de vacaciones (2.19.0): si el formulario no la trae (panel viejo en cache) queda como estaba.
+                # El texto vacio vuelve al inicial.
+                conf_vac = int(form.get('conf_vac')) if form.get('conf_vac') is not None else None
+                conf_txt = (str(form.get('conf_txt')).strip()[:3000] or CONFORMIDAD_TEXTO) if form.get('conf_txt') is not None else None
+                await db.execute("UPDATE configuracion SET empresa_nombre=$1, color_primario=$2, distancia_gps=$3, tolerancia_tarde=$4, anti_rebote_min=$5, vac_anticipo_dias=$6, intentos_login=$7, jornada_minima_hs=$8, franco_manana_ingreso=$9, franco_tarde_salida=$10, gps_estricto=$11, encargados_aprueban=$12, pw_prefijo=$13, pw_sufijo=$14, vacaciones_base=$15, conformidad_vac=COALESCE($16::int, conformidad_vac), conformidad_vac_texto=COALESCE($17::text, conformidad_vac_texto) WHERE id=1", str(form.get('empresa')), str(form.get('color')), float(form.get('gps')), int(form.get('tol')), int(form.get('anti')), int(form.get('vac_ant')), int(form.get('intentos')), float(form.get('jornada')), str(form.get('f_manana')), str(form.get('f_tarde')), int(form.get('gps_est')), int(form.get('enc_aprueba')), str(form.get('pw_pre')), str(form.get('pw_suf')), int(form.get('vac_base')), conf_vac, conf_txt)
 
             elif action == "guardar_logo":
                 logo = form.get("logo")
@@ -335,7 +340,8 @@ async def admin_actions(request: Request, action: str, adm: dict = Depends(requi
             else:
                 tarde = 1 if t_nueva > t_limite else 0
 
-            await db.execute("UPDATE fichajes SET fecha_hora=$1, tarde=$2, motivo_entrada=$3 WHERE id=$4", nueva_fecha_hora, tarde, justificante.strip(), fich_id)
+            mins_tarde = minutos_tarde(nueva_hora, h_ent_str) if tarde else 0
+            await db.execute("UPDATE fichajes SET fecha_hora=$1, tarde=$2, motivo_entrada=$3, minutos_tarde=$5 WHERE id=$4", nueva_fecha_hora, tarde, justificante.strip(), fich_id, mins_tarde)
 
         elif action == "asignar_franco":
             d1_raw = form.get('d1')
@@ -371,12 +377,13 @@ async def admin_actions(request: Request, action: str, adm: dict = Depends(requi
                             n_d = (n_fi - n_in).days + 1
                             if sol['descuenta_dias'] == 1 and sol['estado'] != 'APROBADA':
                                 await db.execute("UPDATE usuarios SET dias_vacaciones = dias_vacaciones - $1 WHERE dni=$2", int(n_d), sol['dni'])
-                            await db.execute("UPDATE solicitudes SET estado=$1, fecha_ausencia=$2, fecha_fin=$3, horas=$4 WHERE id=$5", str(d2), n_in.strftime("%Y-%m-%d"), n_fi.strftime("%Y-%m-%d"), float(n_d * float(sol['horas_por_dia'] if sol['horas_por_dia']>0 else 1)), int(d1))
+                            # Cambiar fechas o estado deja sin efecto la conformidad firmada (2.19.0): hay que firmar de nuevo.
+                            await db.execute("UPDATE solicitudes SET estado=$1, fecha_ausencia=$2, fecha_fin=$3, horas=$4, conformidad_en='', conformidad_ip='', conformidad_texto='' WHERE id=$5", str(d2), n_in.strftime("%Y-%m-%d"), n_fi.strftime("%Y-%m-%d"), float(n_d * float(sol['horas_por_dia'] if sol['horas_por_dia']>0 else 1)), int(d1))
                         except ValueError: return JSONResponse(status_code=400, content={"msg": "Formato de fecha no válido."})
                     else:
                         if sol['descuenta_dias'] == 1 and sol['estado'] == 'APROBADA' and d2 != 'APROBADA':
                             await db.execute("UPDATE usuarios SET dias_vacaciones = dias_vacaciones + $1 WHERE dni=$2", int(sol['horas']), sol['dni'])
-                        await db.execute("UPDATE solicitudes SET estado=$1 WHERE id=$2", str(d2), int(d1))
+                        await db.execute("UPDATE solicitudes SET estado=$1, conformidad_en='', conformidad_ip='', conformidad_texto='' WHERE id=$2", str(d2), int(d1))
     return {"msg": "ok"}
 
 
@@ -440,7 +447,7 @@ async def calcular_asistencia(d_desde: str, d_hasta: str, suc: str = "", dni: st
         if e['activo'] == 0 and e['fecha_baja'] and f_str > e['fecha_baja']:
             return None
         d = {"fecha": f_str, "estado": "", "ingreso": "", "salida": "", "salida_estimada": False, "horas": 0,
-             "tarde": False, "falta": False, "vacacion": False, "trabajado": False, "franco": "", "motivo_entrada": "", "motivo_salida": ""}
+             "tarde": False, "minutos_tarde": 0, "falta": False, "vacacion": False, "trabajado": False, "franco": "", "motivo_entrada": "", "motivo_salida": ""}
         fer_abren = fer_map.get(f_str)
         es_feriado_abierto = fer_abren is not None and sucursal_abre(fer_abren, e['sucursal'])
         permiso_multidia = next((v for v in multidias_db if v['dni'] == e['dni'] and v['fecha_ausencia'] <= f_str <= v['fecha_fin']), None)
@@ -466,7 +473,9 @@ async def calcular_asistencia(d_desde: str, d_hasta: str, suc: str = "", dni: st
             d["estado"] = "Trabajado (feriado)" if fer_abren is not None else "Trabajado"
             franco = fran_map.get((e['dni'], f_str))
             d["franco"] = franco or ""
-            if fich['tarde'] and not franco: d["tarde"] = True
+            if fich['tarde'] and not franco:
+                d["tarde"] = True
+                d["minutos_tarde"] = int(fich.get('minutos_tarde') or 0)
 
             h_in = datetime.strptime(fich['fecha_hora'], "%Y-%m-%d %H:%M:%S").time()
             if fich['salida_manual']: h_out = datetime.strptime(fich['salida_manual'], "%H:%M").time()
@@ -503,11 +512,11 @@ async def calcular_asistencia(d_desde: str, d_hasta: str, suc: str = "", dni: st
 
 def resumen_asistencia(emp: dict) -> dict:
     """Totales de un empleado a partir de sus jornadas (la fila del reporte resumido)."""
-    r = {"dias_trabajados": 0, "llegadas_tarde": 0, "faltas": 0, "fechas_faltas": [], "horas": 0, "dias_vacaciones": 0}   # 0 entero: sin horas el CSV dice 0, no 0.0
+    r = {"dias_trabajados": 0, "llegadas_tarde": 0, "minutos_tarde": 0, "faltas": 0, "fechas_faltas": [], "horas": 0, "dias_vacaciones": 0}   # 0 entero: sin horas el CSV dice 0, no 0.0
     for d in emp["jornadas"]:
         r["horas"] += d["horas"]
         if d["trabajado"]: r["dias_trabajados"] += 1
-        if d["tarde"]: r["llegadas_tarde"] += 1
+        if d["tarde"]: r["llegadas_tarde"] += 1; r["minutos_tarde"] += d.get("minutos_tarde", 0)
         if d["vacacion"]: r["dias_vacaciones"] += 1
         if d["falta"]: r["faltas"] += 1; r["fechas_faltas"].append(d["fecha"])
     r["horas"] = round(r["horas"], 2)
@@ -521,19 +530,20 @@ def csv_asistencia(empleados: list[dict], tipo: str) -> str:
     def scsv(v): return "'" + str(v) if str(v).startswith(('=','+','-','@')) else str(v)
 
     if tipo == "detallado":
-        writer.writerow(['DNI', 'Nombre', 'Sucursal', 'Fecha', 'Día', 'Estado', 'Ingreso', 'Salida', 'Salida estimada', 'Horas', 'Llegada Tarde', 'Medio Franco', 'Motivo Ingreso', 'Motivo Salida'])
+        writer.writerow(['DNI', 'Nombre', 'Sucursal', 'Fecha', 'Día', 'Estado', 'Ingreso', 'Salida', 'Salida estimada', 'Horas', 'Llegada Tarde', 'Minutos Tarde', 'Medio Franco', 'Motivo Ingreso', 'Motivo Salida'])
         for e in empleados:
             for d in e["jornadas"]:
                 dia = DIAS_SEMANA[datetime.strptime(d["fecha"], "%Y-%m-%d").weekday()]
                 writer.writerow([scsv(e['dni']), scsv(e['nombre']), scsv(e['sucursal']), d["fecha"], dia, scsv(d["estado"]), d["ingreso"], d["salida"],
-                                 "Sí" if d["salida_estimada"] else "", round(d["horas"], 2) if d["horas"] else "", "Sí" if d["tarde"] else "", d["franco"],
+                                 "Sí" if d["salida_estimada"] else "", round(d["horas"], 2) if d["horas"] else "", "Sí" if d["tarde"] else "", d.get("minutos_tarde", 0) if d["tarde"] else "", d["franco"],
                                  scsv(d["motivo_entrada"]), scsv(d["motivo_salida"])])
     else:
-        writer.writerow(['DNI', 'Nombre', 'Sucursal', 'Días Trabajados', 'Llegadas Tarde', 'Cantidad Faltas Totales', 'Fechas de Faltas', 'Horas Totales', 'Días Vacaciones Tomados'])
+        writer.writerow(['DNI', 'Nombre', 'Sucursal', 'Días Trabajados', 'Llegadas Tarde', 'Minutos Tarde', 'Tiempo Tarde (h:mm)', 'Cantidad Faltas Totales', 'Fechas de Faltas', 'Horas Totales', 'Días Vacaciones Tomados'])
         for e in empleados:
             r = resumen_asistencia(e)
             faltas_str = " | ".join(r["fechas_faltas"]) if r["fechas_faltas"] else "-"
-            writer.writerow([scsv(e['dni']), scsv(e['nombre']), scsv(e['sucursal']), r["dias_trabajados"], r["llegadas_tarde"], r["faltas"], scsv(faltas_str), r["horas"], r["dias_vacaciones"]])
+            mt = r["minutos_tarde"]
+            writer.writerow([scsv(e['dni']), scsv(e['nombre']), scsv(e['sucursal']), r["dias_trabajados"], r["llegadas_tarde"], mt, f"{mt // 60}:{mt % 60:02d}", r["faltas"], scsv(faltas_str), r["horas"], r["dias_vacaciones"]])
     return output.getvalue()
 
 
