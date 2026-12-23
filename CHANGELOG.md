@@ -2,6 +2,15 @@
 
 Cambios de JZPass, del más nuevo al más viejo. Cada entrada corresponde a un push a `main`.
 
+## 2.21.1 — 2026-12-23
+
+Tag `v2.21.1`.
+
+### Cambia
+- **Un pedido de horas extra ya trabajado no se puede borrar.** Si el empleado lo aceptó y esa jornada ya tiene
+  horas extra contadas, el botón *Borrar* desaparece de la ficha y el servidor rechaza el borrado. Los pedidos sin
+  responder, no aceptados, o aceptados que todavía no se trabajaron se siguen pudiendo borrar.
+
 ## 2.21.0 — 2026-12-23
 
 Tag `v2.21.0`.
@@ -24,7 +33,7 @@ Tag `v2.21.0`.
   - Sin respuesta o con *No puedo*, no suma aunque se quede. El Inicio del panel avisa cuando alguien no aceptó un
     pedido que todavía no pasó.
   - Un pedido por empleado y por día. Se responde una sola vez; para cambiarlo el administrador lo borra y lo hace
-    de nuevo. Si borra un pedido ya trabajado, esa jornada deja de contar.
+    de nuevo. (Desde la 2.21.1 un pedido ya trabajado no se puede borrar.)
   - Sirve también para regularizar: si se pide un día ya fichado y el empleado acepta, la jornada se recalcula.
   - La ficha del empleado muestra sus pedidos con el estado (sin responder, aceptado, no aceptó). El encargado los
     ve pero no pide ni borra. En Asistencias la jornada dice quién lo pidió y cuándo se aceptó.

@@ -49,7 +49,8 @@ async def get_datos(request: Request, adm: dict = Depends(requiere_panel)):
         sucs = [dict(r) for r in await db.fetch("SELECT * FROM sucursales")]
         fer = [dict(r) for r in await db.fetch("SELECT * FROM feriados ORDER BY fecha DESC")]
         # Pedidos de horas extra (2.21.0). El encargado ve los de su sucursal; pedir y borrar es del administrador.
-        q_ped = "SELECT p.*, u.nombre, u.sucursal FROM pedidos_extra p JOIN usuarios u ON u.dni=p.dni"
+        # trabajado: aceptado y con horas extra ya contadas ese dia; esos no se borran (2.21.1).
+        q_ped = "SELECT p.*, u.nombre, u.sucursal, (p.estado='ACEPTADO' AND EXISTS (SELECT 1 FROM fichajes f WHERE f.dni=p.dni AND f.fecha_hora LIKE p.fecha || '%' AND f.minutos_extra > 0)) AS trabajado FROM pedidos_extra p JOIN usuarios u ON u.dni=p.dni"
         pedidos = [dict(r) for r in (await db.fetch(q_ped + " ORDER BY p.fecha DESC LIMIT 500") if adm['rol'] == 0
                                      else await db.fetch(q_ped + " WHERE u.sucursal=$1 ORDER BY p.fecha DESC LIMIT 500", adm['sucursal']))]
 
@@ -355,9 +356,12 @@ async def admin_actions(request: Request, action: str, adm: dict = Depends(requi
 
         elif action == "borrar_pedido_extra":
             if adm['rol'] != 0: return JSONResponse(status_code=403, content={"msg": "Solo el administrador borra pedidos de horas extra."})
-            ped = await db.fetchrow("DELETE FROM pedidos_extra WHERE id=$1 RETURNING dni, fecha", int(form.get('d1')))
-            if not ped: return JSONResponse(status_code=404, content={"msg": "Pedido inexistente."})
-            await recalcular_extra_dia(db, ped['dni'], ped['fecha'])   # si ya se habia trabajado, deja de contar
+            # 2.21.1: un pedido aceptado y ya trabajado no se borra (son horas que el empleado hizo y quedaron aprobadas).
+            res = await db.execute("DELETE FROM pedidos_extra p WHERE p.id=$1 AND NOT (p.estado='ACEPTADO' AND EXISTS (SELECT 1 FROM fichajes f WHERE f.dni=p.dni AND f.fecha_hora LIKE p.fecha || '%' AND f.minutos_extra > 0))", int(form.get('d1')))
+            if res == "DELETE 0":
+                if await db.fetchval("SELECT 1 FROM pedidos_extra WHERE id=$1", int(form.get('d1'))):
+                    return JSONResponse(status_code=400, content={"msg": "Ese pedido ya fue trabajado: no se puede borrar."})
+                return JSONResponse(status_code=404, content={"msg": "Pedido inexistente."})
 
         elif action == "corregir_entrada":
             fich_id = int(form.get('d1'))
