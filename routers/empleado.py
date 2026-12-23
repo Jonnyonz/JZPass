@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Form, Request, UploadFile, File
 from fastapi.responses import HTMLResponse, JSONResponse
 from jztech_core import sessions
 
-from routers.admin import recalcular_extra
+from routers.admin import recalcular_extra, recalcular_extra_dia
 from database import (get_db, requiere_sesion, check_magic_bytes, limiter, sucursal_abre, solicitud_terminada,
                       get_real_ip, minutos_tarde, texto_conformidad)
 
@@ -41,6 +41,9 @@ async def emp_datos(request: Request, user: dict = Depends(requiere_sesion)):
             for s in sol:
                 if s['estado'] == 'APROBADA' and s['concepto'] in descuentan and not s.get('conformidad_en') and (s['fecha_fin'] or s['fecha_ausencia']) >= hoy:
                     s['conformidad_pendiente'] = texto_conformidad(cfg.get('conformidad_vac_texto'), u['nombre'], user['dni'], s['fecha_ausencia'], s['fecha_fin'])
+        # Pedidos de horas extra (2.21.0): los de los ultimos 30 dias en adelante; la app pide respuesta a los PENDIENTE.
+        pedidos = [dict(r) for r in await db.fetch("SELECT id, fecha, minutos, motivo, estado, pedido_por FROM pedidos_extra WHERE dni=$1 AND fecha >= $2 ORDER BY fecha",
+                                                   user['dni'], (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d"))] if cfg.get('horas_extra') else []
         fh = await db.fetchrow("SELECT fecha_hora, salida_manual FROM fichajes WHERE dni=$1 AND fecha_hora LIKE $2 ORDER BY id DESC LIMIT 1", user['dni'], f"{datetime.now().strftime('%Y-%m-%d')}%")
         fichaje_hoy = {"entrada": fh['fecha_hora'][11:16], "salida": fh['salida_manual']} if fh else None
 
@@ -55,7 +58,7 @@ async def emp_datos(request: Request, user: dict = Depends(requiere_sesion)):
             mis_francos = [dict(r) for r in await db.fetch("SELECT m.fecha, m.turno, u.nombre FROM mediofrancos m JOIN usuarios u ON m.dni=u.dni WHERE u.sucursal=$1", u['sucursal'])]
             mis_solic = [dict(r) for r in await db.fetch("SELECT s.fecha_ausencia, s.fecha_fin, s.concepto, u.nombre FROM solicitudes s JOIN usuarios u ON s.dni=u.dni WHERE u.sucursal=$1 AND s.estado='APROBADA'", u['sucursal'])]
 
-        return {"nombre": u['nombre'], "rol": u['rol'], "sucursal": u['sucursal'], "dias_vacaciones": u['dias_vacaciones'], "solicitudes": sol, "feriados": fer, "francos": fran, "config": cfg, "tipos_solicitud": tipos, "mis_empleados": mis_emp, "mis_convocatorias": mis_conv, "loc_francos": mis_francos, "loc_solic": mis_solic, "fichaje_hoy": fichaje_hoy}
+        return {"nombre": u['nombre'], "rol": u['rol'], "sucursal": u['sucursal'], "dias_vacaciones": u['dias_vacaciones'], "solicitudes": sol, "feriados": fer, "francos": fran, "config": cfg, "tipos_solicitud": tipos, "mis_empleados": mis_emp, "mis_convocatorias": mis_conv, "loc_francos": mis_francos, "loc_solic": mis_solic, "fichaje_hoy": fichaje_hoy, "pedidos_extra": pedidos}
 
 
 @router.post("/api/fichar")
@@ -238,6 +241,19 @@ async def cancelar_solicitud(request: Request, solicitud_id: int = Form(...), us
 
 
 # === CONFORMIDAD DE VACACIONES (2.19.0, opcional: Ajustes del Sistema > Politicas de Licencias) ===
+
+@router.post("/api/pedido_extra/responder")
+@limiter.limit("10/minute", key_func=lambda request: request.cookies.get(sessions.SESSION_COOKIE_NAME) or get_real_ip(request))
+async def responder_pedido_extra(request: Request, id: int = Form(...), acepta: int = Form(...), user: dict = Depends(requiere_sesion)):
+    # El empleado acepta o no un pedido de horas extra (2.21.0). Solo los propios y una sola vez: para cambiar la
+    # respuesta el administrador borra el pedido y lo hace de nuevo.
+    async with get_db() as db:
+        ped = await db.fetchrow("UPDATE pedidos_extra SET estado=$1, respondido_en=$2 WHERE id=$3 AND dni=$4 AND estado='PENDIENTE' RETURNING dni, fecha",
+                                'ACEPTADO' if acepta == 1 else 'RECHAZADO', datetime.now().strftime("%Y-%m-%d %H:%M"), id, user['dni'])
+        if not ped: return JSONResponse(status_code=404, content={"msg": "Ese pedido no existe o ya fue respondido."})
+        if acepta == 1: await recalcular_extra_dia(db, ped['dni'], ped['fecha'])   # pedido de un dia ya fichado
+    return {"msg": "Pedido aceptado." if acepta == 1 else "Avisamos que no podés."}
+
 
 async def _sol_vacaciones(db, solicitud_id: int):
     return await db.fetchrow("SELECT s.*, u.nombre, u.sucursal, ts.descuenta_dias FROM solicitudes s JOIN usuarios u ON u.dni=s.dni JOIN tipos_solicitud ts ON ts.nombre=s.concepto WHERE s.id=$1", solicitud_id)

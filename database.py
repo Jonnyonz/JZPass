@@ -15,7 +15,7 @@ from jztech_core.passwords import hash_password, needs_rehash, verify_legacy_pas
 logger = logging.getLogger("jzpass")
 
 # Version instalada (una sola fuente). Se sube al publicar cada version en GitHub Releases (tag v<VERSION>).
-VERSION = "2.20.0"
+VERSION = "2.21.0"
 from slowapi import Limiter
 
 
@@ -240,6 +240,11 @@ async def init_db_schema(intentos: int = 15):
         await conn.execute("ALTER TABLE fichajes ADD COLUMN IF NOT EXISTS minutos_extra INTEGER DEFAULT 0")
         await conn.execute("ALTER TABLE fichajes ADD COLUMN IF NOT EXISTS extra_estado TEXT DEFAULT ''")
         await conn.execute("ALTER TABLE fichajes ADD COLUMN IF NOT EXISTS extra_por TEXT DEFAULT ''")
+        # 2.21.0: quien hace horas extra por su cuenta (casilla del legajo). El resto solo suma con un pedido aceptado.
+        await conn.execute("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS extra_libre INTEGER DEFAULT 0")
+        await conn.execute("""CREATE TABLE IF NOT EXISTS pedidos_extra (id SERIAL PRIMARY KEY, dni TEXT, fecha TEXT, minutos INTEGER,
+            motivo TEXT DEFAULT '', estado TEXT DEFAULT 'PENDIENTE', pedido_por TEXT, pedido_en TEXT, respondido_en TEXT DEFAULT '',
+            UNIQUE (dni, fecha))""")
         # 2.19.0: conformidad de vacaciones: el texto tal como se firmo, cuando y desde que IP. '' = sin firmar.
         for col in ("conformidad_en", "conformidad_ip", "conformidad_texto"):
             await conn.execute(f"ALTER TABLE solicitudes ADD COLUMN IF NOT EXISTS {col} TEXT DEFAULT ''")

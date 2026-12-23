@@ -33,14 +33,14 @@ async def get_datos(request: Request, adm: dict = Depends(requiere_panel)):
         tipos = [dict(r) for r in await db.fetch("SELECT * FROM tipos_solicitud")]
 
         if adm['rol'] == 0:
-            usuarios = [dict(r) for r in await db.fetch("SELECT dni, nombre, rol, sucursal, bloqueado_hasta, activo, hora_entrada, hora_salida, dias_vacaciones, calle, altura, depto, cp, mail, telefono, mapa, fecha_baja, dias_laborables, (mfa_secret IS NOT NULL) AS mfa FROM usuarios")]
+            usuarios = [dict(r) for r in await db.fetch("SELECT dni, nombre, rol, sucursal, bloqueado_hasta, activo, hora_entrada, hora_salida, dias_vacaciones, calle, altura, depto, cp, mail, telefono, mapa, fecha_baja, dias_laborables, extra_libre, (mfa_secret IS NOT NULL) AS mfa FROM usuarios")]
             sol = [dict(r) for r in await db.fetch("SELECT s.*, u.nombre, u.sucursal FROM solicitudes s JOIN usuarios u ON s.dni=u.dni ORDER BY s.id DESC")]
             fr = [dict(r) for r in await db.fetch("SELECT m.*, u.nombre, u.sucursal FROM mediofrancos m JOIN usuarios u ON m.dni=u.dni ORDER BY m.fecha DESC")]
             conv = [dict(r) for r in await db.fetch("SELECT fc.dni, fc.fecha, u.nombre, u.sucursal FROM feriados_convocados fc JOIN usuarios u ON fc.dni=u.dni")]
             fichajes = [dict(r) for r in await db.fetch("SELECT f.*, u.nombre, u.hora_entrada, u.hora_salida FROM fichajes f JOIN usuarios u ON f.dni=u.dni ORDER BY f.fecha_hora DESC LIMIT 1500")]
         else:
             suc = adm['sucursal']
-            usuarios = [dict(r) for r in await db.fetch("SELECT dni, nombre, rol, sucursal, bloqueado_hasta, activo, hora_entrada, hora_salida, dias_vacaciones, calle, altura, depto, cp, mail, telefono, mapa, fecha_baja, dias_laborables, (mfa_secret IS NOT NULL) AS mfa FROM usuarios WHERE sucursal=$1", suc)]
+            usuarios = [dict(r) for r in await db.fetch("SELECT dni, nombre, rol, sucursal, bloqueado_hasta, activo, hora_entrada, hora_salida, dias_vacaciones, calle, altura, depto, cp, mail, telefono, mapa, fecha_baja, dias_laborables, extra_libre, (mfa_secret IS NOT NULL) AS mfa FROM usuarios WHERE sucursal=$1", suc)]
             sol = [dict(r) for r in await db.fetch("SELECT s.*, u.nombre, u.sucursal FROM solicitudes s JOIN usuarios u ON s.dni=u.dni WHERE u.sucursal=$1 ORDER BY s.id DESC", suc)]
             fr = [dict(r) for r in await db.fetch("SELECT m.*, u.nombre, u.sucursal FROM mediofrancos m JOIN usuarios u ON m.dni=u.dni WHERE u.sucursal=$1 ORDER BY m.fecha DESC", suc)]
             conv = [dict(r) for r in await db.fetch("SELECT fc.dni, fc.fecha, u.nombre, u.sucursal FROM feriados_convocados fc JOIN usuarios u ON fc.dni=u.dni WHERE u.sucursal=$1", suc)]
@@ -48,8 +48,12 @@ async def get_datos(request: Request, adm: dict = Depends(requiere_panel)):
 
         sucs = [dict(r) for r in await db.fetch("SELECT * FROM sucursales")]
         fer = [dict(r) for r in await db.fetch("SELECT * FROM feriados ORDER BY fecha DESC")]
+        # Pedidos de horas extra (2.21.0). El encargado ve los de su sucursal; pedir y borrar es del administrador.
+        q_ped = "SELECT p.*, u.nombre, u.sucursal FROM pedidos_extra p JOIN usuarios u ON u.dni=p.dni"
+        pedidos = [dict(r) for r in (await db.fetch(q_ped + " ORDER BY p.fecha DESC LIMIT 500") if adm['rol'] == 0
+                                     else await db.fetch(q_ped + " WHERE u.sucursal=$1 ORDER BY p.fecha DESC LIMIT 500", adm['sucursal']))]
 
-        return {"version": VERSION, "rol": adm['rol'], "sucursal": adm['sucursal'], "usuarios": usuarios, "fichajes": fichajes, "sucursales": sucs, "francos": fr, "feriados": fer, "solicitudes": sol, "convocados": conv, "config": cfg, "tipos_solicitud": tipos}
+        return {"version": VERSION, "rol": adm['rol'], "sucursal": adm['sucursal'], "usuarios": usuarios, "fichajes": fichajes, "sucursales": sucs, "francos": fr, "feriados": fer, "solicitudes": sol, "convocados": conv, "config": cfg, "tipos_solicitud": tipos, "pedidos_extra": pedidos}
 
 
 # === AVISO DE VERSION NUEVA (GitHub Releases) ===
@@ -220,6 +224,8 @@ async def admin_actions(request: Request, action: str, adm: dict = Depends(requi
             res = await db.execute("INSERT INTO usuarios (dni,nombre,rol,sucursal,hora_entrada,hora_salida,password,activo,dias_vacaciones,req_cambio,dias_laborables) VALUES ($1,$2,$3,$4,$5,$6,$7,1,$8,1,$9) ON CONFLICT (dni) DO NOTHING", str(d1), str(d2), int(d3), str(d4), str(d5), str(d6), hashed, int(d9), dias)
             if res == "INSERT 0 0":
                 return JSONResponse(status_code=400, content={"msg": "Ya existe un usuario con ese DNI."})
+            if form.get('extra_libre') is not None:
+                await db.execute("UPDATE usuarios SET extra_libre=$1 WHERE dni=$2", 1 if str(form.get('extra_libre')) == '1' else 0, str(d1))
             return {"msg": f"Registro creado. Credencial provisoria (mostrar una sola vez): {temp_pw}"}
 
         elif action == "editar_user":
@@ -269,6 +275,10 @@ async def admin_actions(request: Request, action: str, adm: dict = Depends(requi
                 await db.execute("UPDATE usuarios SET dni=$1, nombre=$2, rol=$3, sucursal=$4, hora_entrada=$5, hora_salida=$6, activo=$7, dias_vacaciones=$8, calle=$9, altura=$10, depto=$11, cp=$12, mail=$13, telefono=$14, mapa=$15, fecha_baja=$17, dias_laborables=COALESCE($18, dias_laborables) WHERE dni=$16", d_new, str(d2), int(d3), str(d4), str(d5), str(d6), d8, int(d9), str(calle), str(altura), str(depto), str(cp), str(mail), str(tel), filename_mapa, str(d1), f_baja, dias)
             else:
                 await db.execute("UPDATE usuarios SET dni=$1, nombre=$2, rol=$3, sucursal=$4, hora_entrada=$5, hora_salida=$6, activo=$7, dias_vacaciones=$8, calle=$9, altura=$10, depto=$11, cp=$12, mail=$13, telefono=$14, fecha_baja=$16, dias_laborables=COALESCE($17, dias_laborables) WHERE dni=$15", d_new, str(d2), int(d3), str(d4), str(d5), str(d6), d8, int(d9), str(calle), str(altura), str(depto), str(cp), str(mail), str(tel), str(d1), f_baja, dias)
+
+            # Horas extra por su cuenta (2.21.0): lo decide el administrador; si el formulario no lo trae queda como estaba.
+            if form.get('extra_libre') is not None and adm['rol'] == 0:
+                await db.execute("UPDATE usuarios SET extra_libre=$1 WHERE dni=$2", 1 if str(form.get('extra_libre')) == '1' else 0, d_new)
 
         elif action == "reset_pass":
             dni_target = form.get('d1').strip()
@@ -322,6 +332,32 @@ async def admin_actions(request: Request, action: str, adm: dict = Depends(requi
             if adm['rol'] == 1 and (fich['sucursal'] != adm['sucursal'] or fich['dni'] == adm['dni']):
                 return JSONResponse(status_code=403, content={"msg": "No podés decidir estas horas extra."})
             await db.execute("UPDATE fichajes SET extra_estado=$1, extra_por=$2 WHERE id=$3", estado, f"{adm['nombre']} · {datetime.now().strftime('%Y-%m-%d %H:%M')}", fich_id)
+
+        elif action == "pedir_extra":
+            # Pedido de horas extra a un empleado (2.21.0): dia, cantidad y motivo. Solo el administrador.
+            # El empleado lo acepta o no desde la app; lo aceptado y trabajado queda aprobado solo, hasta el tope pedido.
+            if adm['rol'] != 0: return JSONResponse(status_code=403, content={"msg": "Solo el administrador pide horas extra."})
+            dni_t, fecha, motivo = str(form.get('d1') or '').strip(), str(form.get('d2') or ''), str(form.get('d4') or '').strip()[:300]
+            try:
+                mins = int(form.get('d3'))
+                datetime.strptime(fecha, "%Y-%m-%d")
+            except (TypeError, ValueError):
+                return JSONResponse(status_code=400, content={"msg": "Fecha o cantidad inválida."})
+            if not 1 <= mins <= 720: return JSONResponse(status_code=400, content={"msg": "La cantidad va de 1 minuto a 12 horas."})
+            if not await db.fetchval("SELECT horas_extra FROM configuracion WHERE id=1"):
+                return JSONResponse(status_code=400, content={"msg": "Primero activá Contar Horas Extra en Ajustes del Sistema."})
+            tgt = await db.fetchrow("SELECT activo, extra_libre FROM usuarios WHERE dni=$1", dni_t)
+            if not tgt or tgt['activo'] != 1: return JSONResponse(status_code=404, content={"msg": "Empleado inexistente o inactivo."})
+            if tgt['extra_libre']: return JSONResponse(status_code=400, content={"msg": "Ese empleado hace horas extra por su cuenta: no necesita pedido."})
+            res = await db.execute("INSERT INTO pedidos_extra (dni, fecha, minutos, motivo, pedido_por, pedido_en) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (dni, fecha) DO NOTHING",
+                                   dni_t, fecha, mins, motivo, str(adm['nombre']), datetime.now().strftime("%Y-%m-%d %H:%M"))
+            if res == "INSERT 0 0": return JSONResponse(status_code=400, content={"msg": "Ya hay un pedido para ese día. Borralo para hacer otro."})
+
+        elif action == "borrar_pedido_extra":
+            if adm['rol'] != 0: return JSONResponse(status_code=403, content={"msg": "Solo el administrador borra pedidos de horas extra."})
+            ped = await db.fetchrow("DELETE FROM pedidos_extra WHERE id=$1 RETURNING dni, fecha", int(form.get('d1')))
+            if not ped: return JSONResponse(status_code=404, content={"msg": "Pedido inexistente."})
+            await recalcular_extra_dia(db, ped['dni'], ped['fecha'])   # si ya se habia trabajado, deja de contar
 
         elif action == "corregir_entrada":
             fich_id = int(form.get('d1'))
@@ -424,18 +460,32 @@ async def recalcular_extra(db, fich_id: int) -> int:
     la salida forzada y la correccion de entrada. Si la cuenta cambia, vuelve a quedar pendiente de aprobacion.
     Usa el horario del legajo de ese momento: lo guardado no se mueve si despues cambia el horario."""
     cfg = await db.fetchrow("SELECT horas_extra, extra_minimo_min, franco_manana_ingreso, franco_tarde_salida FROM configuracion WHERE id=1")
-    f = await db.fetchrow("SELECT f.dni, f.fecha_hora, f.salida_manual, f.minutos_extra, u.hora_entrada, u.hora_salida, u.dias_laborables FROM fichajes f JOIN usuarios u ON u.dni=f.dni WHERE f.id=$1", fich_id)
+    f = await db.fetchrow("SELECT f.dni, f.fecha_hora, f.salida_manual, f.minutos_extra, u.hora_entrada, u.hora_salida, u.dias_laborables, u.extra_libre FROM fichajes f JOIN usuarios u ON u.dni=f.dni WHERE f.id=$1", fich_id)
     if not cfg or not cfg['horas_extra'] or not f or not f['salida_manual']: return 0
     fecha = f['fecha_hora'][:10]
     franco = await db.fetchval("SELECT turno FROM mediofrancos WHERE dni=$1 AND fecha=$2", f['dni'], fecha)
     h_ent = cfg['franco_manana_ingreso'] if franco == 'MAÑANA' else f['hora_entrada']
     h_sal = cfg['franco_tarde_salida'] if franco == 'TARDE' else f['hora_salida']
     todo = bool(await db.fetchval("SELECT 1 FROM feriados WHERE fecha=$1", fecha)) or not es_laborable(dict(f), datetime.strptime(fecha, "%Y-%m-%d"))
-    try: mins = minutos_extra(f['fecha_hora'][11:16], f['salida_manual'], h_ent or '09:00', h_sal or '18:00', cfg['extra_minimo_min'] or 0, todo)
+    minimo, estado, por, tope = cfg['extra_minimo_min'] or 0, 'PENDIENTE', '', None
+    if not f['extra_libre']:
+        # 2.21.0: sin la casilla del legajo solo cuenta lo que la empresa pidio y el empleado acepto. Queda aprobado
+        # solo, hasta el tope pedido y sin minimo (lo pedido vale aunque sea poco).
+        ped = await db.fetchrow("SELECT minutos, pedido_por, respondido_en FROM pedidos_extra WHERE dni=$1 AND fecha=$2 AND estado='ACEPTADO'", f['dni'], fecha)
+        if not ped: tope = 0
+        else: tope, minimo, estado, por = ped['minutos'], 0, 'APROBADA', f"Pedido de {ped['pedido_por']} · aceptado {ped['respondido_en']}"
+    try: mins = minutos_extra(f['fecha_hora'][11:16], f['salida_manual'], h_ent or '09:00', h_sal or '18:00', minimo, todo)
     except ValueError: mins = 0   # horario mal cargado en el legajo: no frena el fichaje
+    if tope is not None: mins = min(mins, tope)
     if mins != (f['minutos_extra'] or 0):
-        await db.execute("UPDATE fichajes SET minutos_extra=$1, extra_estado=$2, extra_por='' WHERE id=$3", mins, 'PENDIENTE' if mins else '', fich_id)
+        await db.execute("UPDATE fichajes SET minutos_extra=$1, extra_estado=$2, extra_por=$3 WHERE id=$4", mins, estado if mins else '', por if mins else '', fich_id)
     return mins
+
+
+async def recalcular_extra_dia(db, dni: str, fecha: str) -> None:
+    """Rehace la cuenta de la jornada de ese dia, si existe: al aceptar o borrar un pedido despues de haber fichado."""
+    fid = await db.fetchval("SELECT id FROM fichajes WHERE dni=$1 AND fecha_hora LIKE $2 ORDER BY id DESC LIMIT 1", dni, f"{fecha}%")
+    if fid: await recalcular_extra(db, fid)
 
 
 async def calcular_asistencia(d_desde: str, d_hasta: str, suc: str = "", dni: str = "") -> list[dict]:

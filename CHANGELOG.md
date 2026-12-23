@@ -2,6 +2,41 @@
 
 Cambios de JZPass, del más nuevo al más viejo. Cada entrada corresponde a un push a `main`.
 
+## 2.21.0 — 2026-12-23
+
+Tag `v2.21.0`.
+
+### Cambia
+- **Las horas extra ya no se detectan para todos.** Con *Contar Horas Extra* activo hay dos caminos, según el
+  legajo:
+  - **Hace horas extra por su cuenta** (casilla nueva en el legajo, la tilda el administrador): como en la 2.20.0,
+    lo que fiche de más queda **por aprobar** en Asistencias.
+  - **El resto: solo por pedido.** Quedarse después de hora sin un pedido aceptado no suma nada.
+
+  Quien actualice desde la 2.20.0 con la opción ya activa tiene que tildar la casilla a quienes hacían horas extra
+  por su cuenta: la casilla nace destildada para todos.
+
+### Nuevo
+- **Pedidos de horas extra.** El **administrador** abre la ficha del empleado y toca **Pedir horas extra**: día,
+  cantidad de horas y motivo. El empleado lo recibe en **Avisos** de la app y elige **Aceptar** o **No puedo**.
+  - Si acepta y las trabaja, quedan **aprobadas solas**, sin pasar por Asistencias, **hasta la cantidad pedida**: lo
+    que se pase del tope no cuenta. Con pedido no corre el mínimo (si se pidieron 20 minutos, valen).
+  - Sin respuesta o con *No puedo*, no suma aunque se quede. El Inicio del panel avisa cuando alguien no aceptó un
+    pedido que todavía no pasó.
+  - Un pedido por empleado y por día. Se responde una sola vez; para cambiarlo el administrador lo borra y lo hace
+    de nuevo. Si borra un pedido ya trabajado, esa jornada deja de contar.
+  - Sirve también para regularizar: si se pide un día ya fichado y el empleado acepta, la jornada se recalcula.
+  - La ficha del empleado muestra sus pedidos con el estado (sin responder, aceptado, no aceptó). El encargado los
+    ve pero no pide ni borra. En Asistencias la jornada dice quién lo pidió y cuándo se aceptó.
+
+### Arreglos
+- La ficha del empleado cortaba la tarjeta *Horas extra aprobadas (mes)* en pantallas angostas: las tarjetas ahora
+  se acomodan solas.
+
+### Base de datos
+- `usuarios.extra_libre` (0) y la tabla `pedidos_extra` (dni, fecha, minutos, motivo, estado, quién y cuándo lo
+  pidió, cuándo se respondió). Se crean solas al arrancar.
+
 ## 2.20.0 — 2026-12-23
 
 Tag `v2.20.0`.

@@ -324,8 +324,8 @@ Docker, 8020 sin Docker); el HTTPS lo pone el proxy del servidor, que recibe el 
 | Aviso previo de vacaciones (días) | 14 | Anticipación mínima para pedir vacaciones. |
 | Intentos de login | 5 | Intentos fallidos antes de bloquear la cuenta 15 minutos. |
 | Encargados aprueban | no | Si los encargados pueden aprobar solicitudes de su sucursal. |
-| Contar horas extra | no | Al registrar la salida, el tiempo fichado antes de la hora de entrada, después de la de salida, o en un día no laborable o feriado queda por aprobar en Asistencias. Solo lo aprobado va al reporte. Aprueba el administrador, o el encargado para su sucursal. |
-| Mínimo para hora extra (min) | 30 | Un tramo cuenta solo si llega a este mínimo, y entonces cuenta entero. |
+| Contar horas extra | no | Dos caminos según el legajo. Quien tiene tildado *Hace horas extra por su cuenta*: al registrar la salida, el tiempo fichado antes de la hora de entrada, después de la de salida, o en un día no laborable o feriado queda por aprobar en Asistencias (aprueba el administrador, o el encargado para su sucursal). El resto: solo suma si el administrador le pidió horas extra para ese día desde su ficha y el empleado aceptó en la app; quedan aprobadas solas hasta la cantidad pedida. Solo lo aprobado va al reporte. |
+| Mínimo para hora extra (min) | 30 | Un tramo cuenta solo si llega a este mínimo, y entonces cuenta entero. No corre para las horas pedidas. |
 | Conformidad de vacaciones | no | Al aprobar vacaciones, el empleado firma en la app (con su DNI) un texto de conformidad; queda con fecha, hora e IP y se imprime desde la solicitud. El texto se edita ahí mismo: `[datos]`, `[día inicio]`, `[día fin]` y `[total de días de vacaciones]` se completan solos. |
 
 ### Importar personal por CSV
